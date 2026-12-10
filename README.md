@@ -2,23 +2,69 @@
 
 自己用的青龙面板脚本合集，脚本全放根目录。
 
-## 拉取
+<details>
+<summary>整个仓库拉取（不推荐，拉取会所有脚本创建自动任务）</summary>
 
-```bash
-ql repo https://github.com/goooxyz/qinglong-scripts.git "" "" "notify|sendNotify" "" "py|js"
-```
+订阅管理 → 新建订阅，这样填：
+
+| 字段 | 填什么 |
+| --- | --- |
+| 类型 | 公开仓库 |
+| 订阅地址 | https://github.com/goooxyz/qinglong-scripts.git |
+| 白名单 | 留空 |
+| 黑名单 | `notify\|sendNotify` |
+| 文件后缀 | `py\|js` |
+
+</details>
+
+<details>
+<summary>只拉要的脚本（不推荐，新增脚本就要改一次拉取命令）</summary>
+
+订阅管理 → 新建订阅，和上面一样填，只改白名单：
+
+| 字段 | 填什么 |
+| --- | --- |
+| 类型 | 公开仓库 |
+| 订阅地址 | https://github.com/goooxyz/qinglong-scripts.git |
+| 白名单 | 多个脚本用 `\|` 隔开，如 `dnshe_renew\|smzdm`。白名单留空就是全拉。 |
+| 黑名单 | `notify\|sendNotify` |
+| 文件后缀 | `py\|js` |
+
+</details>
+
+
+
+## 只用一个脚本
+
+只想要其中一个，不想拉整个仓库时：
+
+### 单文件订阅（推荐，每个脚本单独订阅）
+
+订阅管理 → 新建订阅，这样填：
+
+| 字段 | 填什么 |
+| --- | --- |
+| 类型 | 单文件 |
+| 订阅地址 | 下面表格里的订阅地址 |
+| 定时 | 每天拉一次 |
+
+只跟这一个脚本，仓库以后加别的脚本也不会拉下来。
+
+### 定时任务直接跑在线脚本
+
+定时任务 → 新建任务，这样填：
+
+| 字段 | 填什么 |
+| --- | --- |
+| 命令 | `ql raw <订阅地址>; task <脚本名>` |
+| 定时规则 | 下面表格里的定时规则 |
+
+每次跑的都是最新版，但要联网拉取，GitHub 连不上当天就跑不成。
 
 ## 脚本列表
 
-| 脚本 | 用途 | 定时 | 环境变量 |
-| --- | --- | --- | --- |
-| [dnshe_renew.py](dnshe_renew.py) | DNSHE 免费域名自动续期 | `0 9 * * *` | `DNSHE_API_AUTH`（必填，多账号就建多个同名变量，其他变量共用） |
+| 脚本 | 用途 | 定时 | 环境变量 | 订阅地址 |
+| --- | --- | --- | --- | --- |
+| [dnshe_renew.py](dnshe_renew.py) | DNSHE 免费域名自动续期 | `0 9 * * *` | `DNSHE_API_AUTH`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/dnshe_renew.py |
 
 详细说明（环境变量格式、推送方式）都在脚本开头的注释里，点开脚本就能看，不用再翻 README。
-
-## 加新脚本
-
-1. 脚本放根目录，文件名就是任务名
-2. 文件头写好 `new Env` 和 `cron`
-3. 在上面表格里加一行
-4. 密钥、`.env`、`config.sh` 不要进仓库
