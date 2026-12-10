@@ -37,6 +37,19 @@ cron: 0 9 * * *
 #                如果是在 shell 里 export，要加单引号：
 #                export DNSHE_API_AUTH='你的Key;你的Secret'
 #
+#      ── 多账号 ───────────────────────────────────────────
+#      不用在变量名后加序号（不用 DNSHE_API_AUTH_1、_2）。
+#      青龙面板 → 环境变量 → 新建变量，名称都填 DNSHE_API_AUTH，
+#      一个账号建一条，值各填一组 Key;Secret，备注写账号 1 / 账号 2
+#      区分开就行，脚本会把同名变量按换行拆开，逐个账号跑。
+#      其他变量（DNSHE_RENEW_DAYS、DNSHE_DOMAIN_FILTER 等）只建一条，
+#      所有账号共用。注意 DNSHE_DOMAIN_FILTER 是所有账号共用的过滤条件。
+#      本地命令行想一次跑多账号，也可以在一个变量值里用换行或 | 分隔：
+#        export DNSHE_API_AUTH='Key1;Secret1
+#        Key2;Secret2'
+#      或 export DNSHE_API_AUTH='Key1;Secret1|Key2;Secret2'
+#      不要用 & 分隔账号：& 在本脚本里是 Key 和 Secret 之间的分隔符。
+#
 #      ── 可选 ─────────────────────────────────────────────
 #      变量名：DNSHE_RENEW_DAYS
 #      变量值：提前多少天续期，纯数字，默认 30
@@ -106,37 +119,50 @@ except ImportError:
 API_BASE = "https://api005.dnshe.com/index.php?m=domain_hub&endpoint=subdomains"
 
 # 凭据只从环境变量 DNSHE_API_AUTH 里读，格式：<API Key>;<API Secret>
-# 兼容 & 作为分隔符（; 优先）；也兼容旧的两个分开变量 DNSHE_API_KEY / DNSHE_API_SECRET。
-_API_KEY = _API_SECRET = None
+# 多账号：青龙里建多个同名 DNSHE_API_AUTH 变量（一个账号一条），
+# 青龙传给脚本时是换行拼在一起的；本地也可以在一个值里用换行或 | 分隔。
+# 账号之间不要用 & 分隔：& 在本脚本里是 Key 和 Secret 之间的分隔符。
+# 也兼容旧的两个分开变量 DNSHE_API_KEY / DNSHE_API_SECRET（单账号）。
+def _parse_one_auth(token, where):
+    """解析一组 'Key;Secret'（兼容 'Key&Secret'），返回 (key, secret)。"""
+    sep = ";" if ";" in token else ("&" if "&" in token else None)
+    if sep is None:
+        raise ValueError(f"{where} 格式不对，应为：API Key;API Secret")
+    key, secret = (p.strip() for p in token.split(sep, 1))
+    if not key or not secret:
+        raise ValueError(f"{where} 里 Key 或 Secret 为空，应为：API Key;API Secret")
+    return key, secret
 
 
-def load_auth():
-    global _API_KEY, _API_SECRET
-    combined = os.environ.get("DNSHE_API_AUTH", "").strip()
-    if combined:
-        sep = ";" if ";" in combined else ("&" if "&" in combined else None)
-        if sep is None:
-            raise ValueError("DNSHE_API_AUTH 格式不对，应为：API Key;API Secret")
-        key, secret = (p.strip() for p in combined.split(sep, 1))
-        if not key or not secret:
-            raise ValueError("DNSHE_API_AUTH 里 Key 或 Secret 为空，应为：API Key;API Secret")
-        _API_KEY, _API_SECRET = key, secret
-        return
-    # 兼容旧版：两个分开的变量
-    _API_KEY = os.environ.get("DNSHE_API_KEY", "").strip()
-    _API_SECRET = os.environ.get("DNSHE_API_SECRET", "").strip()
-    if not _API_KEY or not _API_SECRET:
+def load_auths():
+    """返回 [(key, secret), ...]，至少一组；没配或格式不对时抛 ValueError。"""
+    combined = os.environ.get("DNSHE_API_AUTH", "")
+    if combined.strip():
+        auths = []
+        for line in combined.replace("\r", "\n").split("\n"):
+            for token in line.split("|"):
+                token = token.strip()
+                if token:
+                    auths.append(_parse_one_auth(token, "DNSHE_API_AUTH"))
+        if not auths:
+            raise ValueError("DNSHE_API_AUTH 为空，应为：API Key;API Secret")
+        return auths
+    # 兼容旧版：两个分开的变量（单账号）
+    key = os.environ.get("DNSHE_API_KEY", "").strip()
+    secret = os.environ.get("DNSHE_API_SECRET", "").strip()
+    if not key or not secret:
         raise ValueError("缺少环境变量 DNSHE_API_AUTH（格式：API Key;API Secret）")
+    return [(key, secret)]
 
 
-def api(method, action, payload=None):
+def api(method, action, key, secret, payload=None):
     url = f"{API_BASE}&action={action}"
     headers = {
         "Content-Type": "application/json",
         # 关键：不加浏览器 UA 会被 Cloudflare 以 1010 拦截（实测 urllib 默认 UA 返回 403）
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36",
-        "X-API-Key": _API_KEY,
-        "X-API-Secret": _API_SECRET,
+        "X-API-Key": key,
+        "X-API-Secret": secret,
     }
     data = json.dumps(payload).encode() if payload is not None else None
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
@@ -193,83 +219,93 @@ def notify(title, body):
 
 def main():
     try:
-        load_auth()
+        auths = load_auths()
     except ValueError as e:
         print(f"❌ {e}，请在青龙环境变量里配置")
         notify("DNSHE续期失败：凭据配置错误", f"{e}\n请检查青龙环境变量 DNSHE_API_AUTH，格式：API Key;API Secret")
         return 1
 
+    # 其他变量只配一次，所有账号共用
     threshold_days = int(os.environ.get("DNSHE_RENEW_DAYS", "30"))
     domain_filter = os.environ.get("DNSHE_DOMAIN_FILTER", "").strip()
     now = datetime.now(timezone.utc)
+    multi = len(auths) > 1
 
-    status, result = api("GET", "list&page=1&per_page=200")
-    if status != 200 or not result.get("success"):
-        detail = str(result)[:500]
-        print(f"❌ 拉取域名列表失败 HTTP {status}: {result}")
-        if status in (401, 403):
-            notify("DNSHE续期失败：API Key/Secret 失效",
-                   f"拉域名列表返回 HTTP {status}，Key 或 Secret 已失效/被吊销。\n"
-                   f"请去 my.dnshe.com → API管理 重新生成一对，更新青龙变量 DNSHE_API_AUTH。\n详情：{detail}")
-        else:
-            notify("DNSHE续期失败：查不到账号状态",
-                   f"拉域名列表失败，HTTP {status}，无法确认名下域名和到期时间。\n"
-                   f"可能是网络问题或 DNSHE 接口异常，请看青龙日志，稍后会每天自动重试。\n详情：{detail}")
-        return 1
-
-    domains = result.get("subdomains") or result.get("data") or []
-    if not domains:
-        print("ℹ️ 名下暂无域名")
-        return 0
-
-    failed = 0
-    renewed = []   # 续期成功的域名
+    renewed = []      # 续期成功的域名（带账号前缀，多账号时才加）
     failed_list = []  # 续期失败的域名
-    for d in domains:
-        full = d.get("full_domain") or d.get("domain") or ""
-        if domain_filter and full != domain_filter:
-            continue
-        if str(d.get("never_expires", 0)) not in ("0", "", "None"):
-            print(f"⏭️ {full}: 永久有效，跳过")
-            continue
-        expires = parse_expires(d.get("expires_at"))
-        if expires is None:
-            print(f"⚠️ {full}: 无法解析到期时间 {d.get('expires_at')}，跳过")
-            continue
-        days_left = (expires - now).days
-        print(f"🔍 {full}: 到期 {d.get('expires_at')}，剩余约 {days_left} 天")
-        if days_left > threshold_days:
-            print(f"   未到续期阈值（{threshold_days} 天），跳过")
-            continue
+    problems = []     # 账号级问题：Key 失效 / 拉不到列表（一个账号出问题不影响其他账号）
+    failed = 0
 
-        # 真续期：只传 subdomain_id
-        sid = d.get("id")
-        status2, r2 = api("POST", "renew", {"subdomain_id": sid})
-        if status2 == 200 and r2.get("success"):
-            charged = r2.get("charged_amount", 0)
-            warn = " ⚠️ 本次扣费非 0，请检查账单！" if charged not in (0, "0", None) else ""
-            print(f"✅ {full}: 续期成功，新到期 {r2.get('new_expires_at')}，扣费 {charged}{warn}")
-            renewed.append(f"{full} → 新到期 {r2.get('new_expires_at')}（扣费 {charged}）")
-        elif status2 == 422 or r2.get("error_code") == "renewal_not_yet_available":
-            print(f"⏭️ {full}: 还没到续期窗口，跳过（{r2}）")
-        else:
-            print(f"❌ {full}: 续期失败 HTTP {status2}: {r2}")
+    for idx, (key, secret) in enumerate(auths, 1):
+        tag = f"账号{idx} " if multi else ""
+        print(f"── {tag}开始检查 ──")
+
+        status, result = api("GET", "list&page=1&per_page=200", key, secret)
+        if status != 200 or not result.get("success"):
+            detail = str(result)[:500]
+            print(f"❌ {tag}拉取域名列表失败 HTTP {status}: {result}")
+            if status in (401, 403):
+                problems.append(f"{tag}API Key/Secret 失效（HTTP {status}）"
+                                "，请去 my.dnshe.com → API管理 重新生成，更新青龙变量 DNSHE_API_AUTH")
+            else:
+                problems.append(f"{tag}查不到账号状态（HTTP {status}）"
+                                "，可能是网络问题或 DNSHE 接口异常，请看青龙日志")
             failed += 1
-            failed_list.append(f"{full}（HTTP {status2}：{str(r2)[:200]}）")
+            continue
 
-    # ---- 推送：只在有续期成功 / 有失败时推送；平时无需续期默认不推送 ----
-    if renewed and not failed_list:
-        notify("DNSHE域名续期成功 ✅", "\n".join(renewed))
-    elif failed_list:
+        domains = result.get("subdomains") or result.get("data") or []
+        if not domains:
+            print(f"ℹ️ {tag}名下暂无域名")
+            continue
+
+        for d in domains:
+            full = d.get("full_domain") or d.get("domain") or ""
+            if domain_filter and full != domain_filter:
+                continue
+            if str(d.get("never_expires", 0)) not in ("0", "", "None"):
+                print(f"⏭️ {tag}{full}: 永久有效，跳过")
+                continue
+            expires = parse_expires(d.get("expires_at"))
+            if expires is None:
+                print(f"⚠️ {tag}{full}: 无法解析到期时间 {d.get('expires_at')}，跳过")
+                continue
+            days_left = (expires - now).days
+            print(f"🔍 {tag}{full}: 到期 {d.get('expires_at')}，剩余约 {days_left} 天")
+            if days_left > threshold_days:
+                print(f"   未到续期阈值（{threshold_days} 天），跳过")
+                continue
+
+            # 真续期：只传 subdomain_id
+            sid = d.get("id")
+            status2, r2 = api("POST", "renew", key, secret, {"subdomain_id": sid})
+            if status2 == 200 and r2.get("success"):
+                charged = r2.get("charged_amount", 0)
+                warn = " ⚠️ 本次扣费非 0，请检查账单！" if charged not in (0, "0", None) else ""
+                print(f"✅ {tag}{full}: 续期成功，新到期 {r2.get('new_expires_at')}，扣费 {charged}{warn}")
+                renewed.append(f"{tag}{full} → 新到期 {r2.get('new_expires_at')}（扣费 {charged}）")
+            elif status2 == 422 or r2.get("error_code") == "renewal_not_yet_available":
+                print(f"⏭️ {tag}{full}: 还没到续期窗口，跳过（{r2}）")
+            else:
+                print(f"❌ {tag}{full}: 续期失败 HTTP {status2}: {r2}")
+                failed += 1
+                failed_list.append(f"{tag}{full}（HTTP {status2}：{str(r2)[:200]}）")
+
+    # ---- 推送：像 smzdm 那样攒一条再发一次；平时无需续期默认不推送 ----
+    if renewed or failed_list or problems:
         body = ""
         if renewed:
             body += "续期成功：\n" + "\n".join(renewed) + "\n\n"
-        body += "续期失败：\n" + "\n".join(failed_list) + "\n请看青龙日志，次日会自动重试。"
-        notify("DNSHE域名续期失败 ❌", body)
+        if failed_list:
+            body += "续期失败：\n" + "\n".join(failed_list) + "\n\n"
+        if problems:
+            body += "账号问题：\n" + "\n".join(problems) + "\n\n"
+        body += "请看青龙日志，失败项次日会自动重试。"
+        notify("DNSHE域名续期成功 ✅" if not failed_list and not problems else "DNSHE域名续期失败 ❌",
+               body.rstrip())
     elif os.environ.get("DNSHE_NOTIFY_ON_NOOP", "0").strip() == "1":
         notify("DNSHE域名检查完成", "名下域名均无需续期（未到 30 天阈值或已是永久有效）。")
 
-    print("🎉 全部检查完成" if failed == 0 else f"⚠️ 有 {failed} 个域名续期失败，请看上面日志")
+    print("🎉 全部检查完成" if failed == 0 else f"⚠️ 有 {failed} 个失败，请看上面日志")
     return 1 if failed else 0
 
 
