@@ -67,3 +67,4 @@
 | 脚本 | 用途 | 定时 | 环境变量 | 订阅地址 |
 | --- | --- | --- | --- | --- |
 | [dnshe_renew.py](dnshe_renew.py) | DNSHE 免费域名自动续期 | `0 9 * * *` | `DNSHE_API_AUTH`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/dnshe_renew.py |
+| [weibo_checkin.py](weibo_checkin.py) | 微博超话批量签到 | `0 8 * * *` | `WEIBO_COOKIE`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/weibo_checkin.py |
