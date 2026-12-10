@@ -62,8 +62,8 @@
 
 ## 脚本列表
 
+详细说明（环境变量格式、推送方式）都在脚本开头的注释里，点开脚本就能看，不用再翻 README。
+
 | 脚本 | 用途 | 定时 | 环境变量 | 订阅地址 |
 | --- | --- | --- | --- | --- |
 | [dnshe_renew.py](dnshe_renew.py) | DNSHE 免费域名自动续期 | `0 9 * * *` | `DNSHE_API_AUTH`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/dnshe_renew.py |
-
-详细说明（环境变量格式、推送方式）都在脚本开头的注释里，点开脚本就能看，不用再翻 README。
