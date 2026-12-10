@@ -6,7 +6,7 @@ cron: 30 8 * * *
 """
 # 联想延保每日签到脚本（青龙面板用）
 #
-# 版本：1.0.1
+# 版本：1.0.3
 # 更新日期：2026-12-11
 # 仓库地址：https://github.com/goooxyz/qinglong-scripts
 # 依赖：无，不用安装任何东西，青龙自带 Python3 就能跑。
@@ -19,13 +19,14 @@ cron: 30 8 * * *
 #   定时任务：新建任务，名称 联想延保签到，命令 task lenovo_checkin.py，
 #   定时规则 30 8 * * *（每天 08:30 跑一次）。
 #
-#   环境变量（共 3 个，3 个都要填）：
+#   环境变量（共 2 个，2 个都要填）：
 #
-#   LENOVO_ACCOUNT（必填）
-#     填什么：登录联想智选 App 的手机号
-#
-#   LENOVO_PASSWORD（必填）
-#     填什么：登录联想智选 App 的密码
+#   LENOVO_AUTH（必填）
+#     填什么：登录联想智选 App 的手机号和密码，写在一个变量里，
+#     中间用一个 & 隔开，格式是：手机号&密码
+#     比如：13000000000&你的密码
+#     注意：手机号在前、密码在后，& 前后不要加空格，
+#     青龙里填的时候整串粘贴，不用加引号。
 #
 #   LENOVO_BASEINFO（必填）
 #     填什么：登录联想智选 App 时请求头里的 baseinfo，一长串字母数字
@@ -40,10 +41,9 @@ cron: 30 8 * * *
 #
 #   多账号：
 #     不用在变量名后加序号。青龙面板 → 环境变量 → 新建变量，
-#     LENOVO_ACCOUNT、LENOVO_PASSWORD、LENOVO_BASEINFO
-#     三个变量名各建多条，一个账号建一条，
-#     三个变量按顺序一一对应（账号 1 对密码 1 对 baseinfo 1），
-#     备注写账号 1 / 账号 2 区分开就行。
+#     LENOVO_AUTH、LENOVO_BASEINFO 两个变量名各建多条，
+#     一个账号建一条，两个变量按顺序一一对应
+#     （账号 1 对 baseinfo 1），备注写账号 1 / 账号 2 区分开就行。
 #
 #   LENOVO_NOTIFY_ON_NOOP（可选）
 #     设为 1 时，每天签到全都完成后也推送一条结果；默认不推，
@@ -223,16 +223,30 @@ def _split_env(name):
 
 
 def load_accounts():
-    accounts = _split_env("LENOVO_ACCOUNT")
-    passwords = _split_env("LENOVO_PASSWORD")
+    auths = _split_env("LENOVO_AUTH")
+    accounts = []
+    passwords = []
+    if auths:
+        for item in auths:
+            sep = "&" if "&" in item else ";"
+            parts = item.split(sep, 1)
+            if len(parts) != 2 or not parts[0].strip() or not parts[1].strip():
+                raise ValueError("LENOVO_AUTH 格式不对，应为：手机号&密码，"
+                                 "手机号在前、密码在后，中间一个 &")
+            accounts.append(parts[0].strip())
+            passwords.append(parts[1].strip())
+    else:
+        accounts = _split_env("LENOVO_ACCOUNT")
+        passwords = _split_env("LENOVO_PASSWORD")
     baseinfos = _split_env("LENOVO_BASEINFO")
     if not accounts:
-        raise ValueError("缺少环境变量 LENOVO_ACCOUNT，请在青龙环境变量里配置联想账号手机号")
+        raise ValueError("缺少环境变量 LENOVO_AUTH，请在青龙环境变量里配置联想账号，"
+                         "格式是：手机号&密码")
     if len(passwords) < len(accounts):
-        raise ValueError("LENOVO_PASSWORD 条数比 LENOVO_ACCOUNT 少，"
+        raise ValueError("密码条数比账号少，"
                          "请按顺序给每个账号都配一条密码")
     if len(baseinfos) < len(accounts):
-        raise ValueError("LENOVO_BASEINFO 条数比 LENOVO_ACCOUNT 少，"
+        raise ValueError("LENOVO_BASEINFO 条数比账号少，"
                          "请按顺序给每个账号都配一条 baseinfo；"
                          "没有 baseinfo 的账号签不了到，"
                          "获取办法写在脚本开头的注释里")
@@ -277,12 +291,12 @@ def _login(account, password, info):
         import re as _re
         code = _re.search(r"<Code>(.+?)</Code>", text)
         if code and code.group(1) == "USS-0101":
-            return None, "账号或密码不对，请检查青龙环境变量 LENOVO_ACCOUNT 和 LENOVO_PASSWORD"
+            return None, "账号或密码不对，请检查青龙环境变量 LENOVO_AUTH"
         return None, f"登录请求失败（HTTP {status}），请稍后重试"
     import re
     m = re.search(r"<Value>(.+?)</Value>", text)
     if not m:
-        return None, "账号或密码不对，请检查青龙环境变量 LENOVO_ACCOUNT 和 LENOVO_PASSWORD"
+        return None, "账号或密码不对，请检查青龙环境变量 LENOVO_AUTH"
     ticket = m.group(1)
     params = {
         "lpsutgt": ticket,

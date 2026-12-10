@@ -6,7 +6,7 @@ cron: 0 9 * * *
 """
 # DNSHE 免费域名自动续期脚本（青龙面板用）
 #
-# 版本：1.0.4
+# 版本：1.0.5
 # 更新日期：2026-12-11
 # 仓库地址：https://github.com/goooxyz/qinglong-scripts
 # 依赖：无，不用安装任何东西，青龙自带 Python3 就能跑。
@@ -22,9 +22,9 @@ cron: 0 9 * * *
 #   环境变量（共 4 个，1 个必填、3 个可选）：
 #
 #   DNSHE_API_AUTH（必填）
-#     填什么：API Key 和 API Secret 合并成一个，中间用英文分号 ; 分隔
-#     格式：<API Key>;<API Secret>
-#     例子：cfsd_xxxxxxxxxxxxxxxx;yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+#     填什么：API Key 和 API Secret 合并成一个，中间用 & 分隔
+#     格式：<API Key>&<API Secret>
+#     例子：cfsd_xxxxxxxxxxxxxxxx&yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
 #     （例子是假值，别直接用；填你自己的）
 #     在哪找：在 my.dnshe.com 登录 → 免费域名管理 → API管理 → 创建API密钥
 #     注意：Secret 只在创建那一刻显示一次，丢了只能重新生成。
@@ -32,7 +32,7 @@ cron: 0 9 * * *
 #
 #   多账号：
 #     不用在变量名后加序号。青龙面板 → 环境变量 → 新建变量，
-#     名称都填 DNSHE_API_AUTH，一个账号建一条，值各填一组 Key;Secret，
+#     名称都填 DNSHE_API_AUTH，一个账号建一条，值各填一组 Key&Secret，
 #     备注写账号 1 / 账号 2 区分开就行。
 #     其他变量只建一条，所有账号共用。
 #
@@ -72,12 +72,12 @@ REQUIRED_MODULES = []
 
 
 def _parse_one_auth(token, where):
-    sep = ";" if ";" in token else ("&" if "&" in token else None)
+    sep = "&" if "&" in token else (";" if ";" in token else None)
     if sep is None:
-        raise ValueError(f"{where} 格式不对，应为：API Key;API Secret")
+        raise ValueError(f"{where} 格式不对，应为：API Key&API Secret")
     key, secret = (p.strip() for p in token.split(sep, 1))
     if not key or not secret:
-        raise ValueError(f"{where} 里 Key 或 Secret 为空，应为：API Key;API Secret")
+        raise ValueError(f"{where} 里 Key 或 Secret 为空，应为：API Key&API Secret")
     return key, secret
 
 
