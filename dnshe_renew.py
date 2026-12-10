@@ -6,6 +6,12 @@ cron: 0 9 * * *
 """
 # DNSHE 免费域名自动续期脚本（青龙面板用）
 #
+# 仓库地址：https://github.com/goooxyz/qinglong-scripts
+# 依赖：无第三方依赖，只用 Python 标准库（json / os / sys / urllib / datetime），
+#       青龙自带 Python3 就能跑，不用在依赖管理里装任何东西。
+# 环境变量：见下面“青龙里这样配”一节；必填只有 DNSHE_API_AUTH，
+#       在 my.dnshe.com → 免费域名管理 → API管理 里创建 API 密钥。
+#
 # 逻辑：
 #   1. 调 API 列出名下所有免费域名
 #      GET  https://api005.dnshe.com/index.php?m=domain_hub&endpoint=subdomains&action=list
@@ -217,7 +223,31 @@ def notify(title, body):
         return False
 
 
+# 第三方依赖放这里，如 ["requests"]；标准库不用写。
+# 本脚本没有第三方依赖，这个列表是空的，检查直接通过。
+# 以后有新脚本用到第三方库时，照这个写法：缺了哪个就在日志里写出来，
+# 再用 notify.py 推送给用户处理，不要静默失败。
+REQUIRED_MODULES = []
+
+
+def check_dependencies():
+    missing = []
+    for mod in REQUIRED_MODULES:
+        try:
+            __import__(mod)
+        except ImportError:
+            missing.append(mod)
+    if not missing:
+        return True
+    msg = f"缺少依赖：{', '.join(missing)}，请在青龙「依赖管理」里安装后再运行本脚本"
+    print(f"❌ {msg}")
+    notify("DNSHE续期失败：缺少依赖", msg)
+    return False
+
+
 def main():
+    if not check_dependencies():
+        return 1
     try:
         auths = load_auths()
     except ValueError as e:
