@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+*.log
+.env
+.env.*
+config.sh
+node_modules/
+.DS_Store
