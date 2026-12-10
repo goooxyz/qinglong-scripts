@@ -1,0 +1,484 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+new Env('联想延保签到')
+cron: 30 8 * * *
+"""
+# 联想延保每日签到脚本（青龙面板用）
+#
+# 版本：1.0.1
+# 更新日期：2026-12-11
+# 仓库地址：https://github.com/goooxyz/qinglong-scripts
+# 依赖：无，不用安装任何东西，青龙自带 Python3 就能跑。
+#
+# 这个脚本是干嘛的：
+#   每天自动帮你去联想俱乐部签到一次，领延保天数、乐豆和积分，
+#   已经签过的自动跳过。只签到，不发帖、不买东西。
+#
+# 青龙里这样配：
+#   定时任务：新建任务，名称 联想延保签到，命令 task lenovo_checkin.py，
+#   定时规则 30 8 * * *（每天 08:30 跑一次）。
+#
+#   环境变量（共 3 个，3 个都要填）：
+#
+#   LENOVO_ACCOUNT（必填）
+#     填什么：登录联想智选 App 的手机号
+#
+#   LENOVO_PASSWORD（必填）
+#     填什么：登录联想智选 App 的密码
+#
+#   LENOVO_BASEINFO（必填）
+#     填什么：登录联想智选 App 时请求头里的 baseinfo，一长串字母数字
+#     在哪找，有两个办法：
+#     办法一（最省事）：如果你以前用过签到盒，打开青龙面板
+#       Wenmoux_checkbox_master 目录下的 config.yml，
+#       把 lenovo 那一项里 baseinfo 的值整串复制过来。
+#     办法二：手机上装一个抓包工具，打开联想智选 App 重新登录一次，
+#       在登录请求里找到请求头 baseinfo，把它的值整串复制下来。
+#     注意：baseinfo 里是你那台手机的信息，别人的不能用，
+#       换手机之后要重新抓一份再更新。
+#
+#   多账号：
+#     不用在变量名后加序号。青龙面板 → 环境变量 → 新建变量，
+#     LENOVO_ACCOUNT、LENOVO_PASSWORD、LENOVO_BASEINFO
+#     三个变量名各建多条，一个账号建一条，
+#     三个变量按顺序一一对应（账号 1 对密码 1 对 baseinfo 1），
+#     备注写账号 1 / 账号 2 区分开就行。
+#
+#   LENOVO_NOTIFY_ON_NOOP（可选）
+#     设为 1 时，每天签到全都完成后也推送一条结果；默认不推，
+#     只有下面这些情况才推送。
+#
+#   什么时候会收到推送：
+#     有账号签到失败、账号或密码不对、登录状态失效、
+#     环境变量没配或格式不对、缺少依赖。
+#     平时每天全部签到成功、或全部已经签过时默认不打扰。
+#     推送走青龙自带的通知渠道，在青龙里配好通知渠道就能收到。
+#
+# 注意：
+# - 账号、密码、baseinfo 只填在青龙环境变量里，
+#   绝不要写进脚本里，也不要发给别人。
+# - 每天跑一次就够了，别一天跑好几次。
+# - 联想账号密码改了之后，记得同步更新青龙里的环境变量。
+
+import base64
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+try:
+    from notify import send as ql_send
+except ImportError:
+    ql_send = None
+
+REQUIRED_MODULES = []
+
+AES_KEY = b"nihao_liu#zh*9@7"
+AES_IV = b"A*8@Stii_jin)*%6"
+
+LOGIN_URL = "https://uss.lenovomm.com/authen/1.2/tgt/user/get"
+ST_URL = "https://uss.lenovomm.com/authen/1.2/st/get"
+SESSION_URL = "https://api.club.lenovo.cn/users/getSessionID"
+SIGN_URL = "https://api.club.lenovo.cn/signin/v2/add"
+
+CLUB_UA = "LenovoClub/4.1.2 (iPad; iOS 13.6; Scale/2.00)"
+SIGN_UA = "Apache-HttpClient/UNAVAILABLE (java 1.5)"
+
+# --- 纯 Python 实现的 AES-128 加密（只加密，不用解密） ---
+
+_SBOX = [
+    0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b,
+    0xfe, 0xd7, 0xab, 0x76, 0xca, 0x82, 0xc9, 0x7d, 0xfa, 0x59, 0x47, 0xf0,
+    0xad, 0xd4, 0xa2, 0xaf, 0x9c, 0xa4, 0x72, 0xc0, 0xb7, 0xfd, 0x93, 0x26,
+    0x36, 0x3f, 0xf7, 0xcc, 0x34, 0xa5, 0xe5, 0xf1, 0x71, 0xd8, 0x31, 0x15,
+    0x04, 0xc7, 0x23, 0xc3, 0x18, 0x96, 0x05, 0x9a, 0x07, 0x12, 0x80, 0xe2,
+    0xeb, 0x27, 0xb2, 0x75, 0x09, 0x83, 0x2c, 0x1a, 0x1b, 0x6e, 0x5a, 0xa0,
+    0x52, 0x3b, 0xd6, 0xb3, 0x29, 0xe3, 0x2f, 0x84, 0x53, 0xd1, 0x00, 0xed,
+    0x20, 0xfc, 0xb1, 0x5b, 0x6a, 0xcb, 0xbe, 0x39, 0x4a, 0x4c, 0x58, 0xcf,
+    0xd0, 0xef, 0xaa, 0xfb, 0x43, 0x4d, 0x33, 0x85, 0x45, 0xf9, 0x02, 0x7f,
+    0x50, 0x3c, 0x9f, 0xa8, 0x51, 0xa3, 0x40, 0x8f, 0x92, 0x9d, 0x38, 0xf5,
+    0xbc, 0xb6, 0xda, 0x21, 0x10, 0xff, 0xf3, 0xd2, 0xcd, 0x0c, 0x13, 0xec,
+    0x5f, 0x97, 0x44, 0x17, 0xc4, 0xa7, 0x7e, 0x3d, 0x64, 0x5d, 0x19, 0x73,
+    0x60, 0x81, 0x4f, 0xdc, 0x22, 0x2a, 0x90, 0x88, 0x46, 0xee, 0xb8, 0x14,
+    0xde, 0x5e, 0x0b, 0xdb, 0xe0, 0x32, 0x3a, 0x0a, 0x49, 0x06, 0x24, 0x5c,
+    0xc2, 0xd3, 0xac, 0x62, 0x91, 0x95, 0xe4, 0x79, 0xe7, 0xc8, 0x37, 0x6d,
+    0x8d, 0xd5, 0x4e, 0xa9, 0x6c, 0x56, 0xf4, 0xea, 0x65, 0x7a, 0xae, 0x08,
+    0xba, 0x78, 0x25, 0x2e, 0x1c, 0xa6, 0xb4, 0xc6, 0xe8, 0xdd, 0x74, 0x1f,
+    0x4b, 0xbd, 0x8b, 0x8a, 0x70, 0x3e, 0xb5, 0x66, 0x48, 0x03, 0xf6, 0x0e,
+    0x61, 0x35, 0x57, 0xb9, 0x86, 0xc1, 0x1d, 0x9e, 0xe1, 0xf8, 0x98, 0x11,
+    0x69, 0xd9, 0x8e, 0x94, 0x9b, 0x1e, 0x87, 0xe9, 0xce, 0x55, 0x28, 0xdf,
+    0x8c, 0xa1, 0x89, 0x0d, 0xbf, 0xe6, 0x42, 0x68, 0x41, 0x99, 0x2d, 0x0f,
+    0xb0, 0x54, 0xbb, 0x16,
+]
+_RCON = [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1b, 0x36]
+
+
+def _xtime(a):
+    a <<= 1
+    if a & 0x100:
+        a ^= 0x11b
+    return a & 0xff
+
+
+def _mul(a, b):
+    r = 0
+    while b:
+        if b & 1:
+            r ^= a
+        a = _xtime(a)
+        b >>= 1
+    return r
+
+
+def _expand_key(key):
+    w = [list(key[i * 4:(i + 1) * 4]) for i in range(4)]
+    for i in range(4, 44):
+        t = list(w[i - 1])
+        if i % 4 == 0:
+            t = t[1:] + t[:1]
+            t = [_SBOX[b] for b in t]
+            t[0] ^= _RCON[i // 4 - 1]
+        w.append([w[i - 4][j] ^ t[j] for j in range(4)])
+    return [bytes(sum(w[4 * r:4 * r + 4], [])) for r in range(11)]
+
+
+def _aes128_encrypt_block(key, block):
+    rk = _expand_key(key)
+    state = bytes(s ^ k for s, k in zip(block, rk[0]))
+    for rnd in range(1, 10):
+        state = bytes(_SBOX[b] for b in state)
+        s = bytearray(16)
+        for row in range(4):
+            for col in range(4):
+                s[col * 4 + row] = state[((col + row) % 4) * 4 + row]
+        state = bytes(s)
+        s = bytearray(16)
+        for col in range(4):
+            a = state[col * 4:(col + 1) * 4]
+            s[col * 4 + 0] = _mul(a[0], 2) ^ _mul(a[1], 3) ^ a[2] ^ a[3]
+            s[col * 4 + 1] = a[0] ^ _mul(a[1], 2) ^ _mul(a[2], 3) ^ a[3]
+            s[col * 4 + 2] = a[0] ^ a[1] ^ _mul(a[2], 2) ^ _mul(a[3], 3)
+            s[col * 4 + 3] = _mul(a[0], 3) ^ a[1] ^ a[2] ^ _mul(a[3], 2)
+        state = bytes(s)
+        state = bytes(x ^ k for x, k in zip(state, rk[rnd]))
+    state = bytes(_SBOX[b] for b in state)
+    s = bytearray(16)
+    for row in range(4):
+        for col in range(4):
+            s[col * 4 + row] = state[((col + row) % 4) * 4 + row]
+    state = bytes(s)
+    return bytes(x ^ k for x, k in zip(state, rk[10]))
+
+
+def _aes_cbc_encrypt_hex(text):
+    data = text.encode("utf-8")
+    pad = 16 - (len(data) % 16)
+    data = data + bytes([pad]) * pad
+    out = b""
+    prev = AES_IV
+    for i in range(0, len(data), 16):
+        block = bytes(a ^ b for a, b in zip(data[i:i + 16], prev))
+        prev = _aes128_encrypt_block(AES_KEY, block)
+        out += prev
+    return out.hex()
+
+
+def _http(method, url, headers=None, body=None, timeout=20):
+    data = body.encode("utf-8") if isinstance(body, str) else body
+    req = urllib.request.Request(url, data=data, method=method,
+                                 headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, e.read().decode("utf-8", "replace")
+        except Exception:
+            return e.code, ""
+    except Exception:
+        return 0, ""
+
+
+def _parse_json(text):
+    try:
+        data = json.loads(text)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _split_env(name):
+    raw = os.environ.get(name, "")
+    values = []
+    for line in raw.replace("\r", "\n").split("\n"):
+        for token in line.split("|"):
+            token = token.strip()
+            if token:
+                values.append(token)
+    return values
+
+
+def load_accounts():
+    accounts = _split_env("LENOVO_ACCOUNT")
+    passwords = _split_env("LENOVO_PASSWORD")
+    baseinfos = _split_env("LENOVO_BASEINFO")
+    if not accounts:
+        raise ValueError("缺少环境变量 LENOVO_ACCOUNT，请在青龙环境变量里配置联想账号手机号")
+    if len(passwords) < len(accounts):
+        raise ValueError("LENOVO_PASSWORD 条数比 LENOVO_ACCOUNT 少，"
+                         "请按顺序给每个账号都配一条密码")
+    if len(baseinfos) < len(accounts):
+        raise ValueError("LENOVO_BASEINFO 条数比 LENOVO_ACCOUNT 少，"
+                         "请按顺序给每个账号都配一条 baseinfo；"
+                         "没有 baseinfo 的账号签不了到，"
+                         "获取办法写在脚本开头的注释里")
+    result = []
+    for i, account in enumerate(accounts):
+        result.append((account, passwords[i], baseinfos[i]))
+    return result
+
+
+def _decode_baseinfo(baseinfo):
+    try:
+        text = base64.b64decode(baseinfo).decode("utf-8")
+        info = json.loads(text)
+        if not isinstance(info, dict) or not info.get("imei"):
+            return None
+        return info
+    except Exception:
+        return None
+
+
+def _login(account, password, info):
+    params = {
+        "lang": "zh-CN-#Hans",
+        "source": "android:com.lenovo.club.app-V4.2.5",
+        "deviceidtype": "mac",
+        "deviceid": info.get("imei", ""),
+        "devicecategory": "unknown",
+        "devicevendor": info.get("phoneManufacturer", ""),
+        "devicefamily": "unknown",
+        "devicemodel": info.get("phoneModel", ""),
+        "osversion": info.get("systemVersion", ""),
+        "osname": "Android",
+        "password": password,
+    }
+    body = urllib.parse.urlencode(params)
+    url = LOGIN_URL + "?msisdn=" + urllib.parse.quote(account)
+    status, text = _http("POST", url, {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "User-Agent": CLUB_UA,
+    }, body)
+    if status != 200:
+        import re as _re
+        code = _re.search(r"<Code>(.+?)</Code>", text)
+        if code and code.group(1) == "USS-0101":
+            return None, "账号或密码不对，请检查青龙环境变量 LENOVO_ACCOUNT 和 LENOVO_PASSWORD"
+        return None, f"登录请求失败（HTTP {status}），请稍后重试"
+    import re
+    m = re.search(r"<Value>(.+?)</Value>", text)
+    if not m:
+        return None, "账号或密码不对，请检查青龙环境变量 LENOVO_ACCOUNT 和 LENOVO_PASSWORD"
+    ticket = m.group(1)
+    params = {
+        "lpsutgt": ticket,
+        "source": "ios:Lenovo:club:4.1.0",
+        "lang": "zh-CN",
+        "realm": "club.lenovo.com.cn",
+    }
+    status, text = _http("GET", ST_URL + "?" + urllib.parse.urlencode(params), {
+        "User-Agent": CLUB_UA,
+    })
+    if status != 200:
+        return None, f"登录换票失败（HTTP {status}）"
+    m = re.search(r"<Value>(.+?)</Value>", text)
+    if not m:
+        return None, "登录换票失败，请稍后重试"
+    return m.group(1), ""
+
+
+def _get_session(ticket, baseinfo, deviceid):
+    headers = {
+        "baseinfo": baseinfo,
+        "unique": deviceid,
+        "User-Agent": CLUB_UA,
+        "token": "",
+        "Authorization": "Lenovosso " + ticket,
+        "itemid": "1",
+        "sversion": "0",
+        "X-Lenovo-APPID": "1",
+        "versionCode": "1000082",
+    }
+    payload = json.dumps(
+        {"sessionid": "Lenovosso " + ticket,
+         "time": str(int(time.time() * 1000))},
+        separators=(",", ":"))
+    url = SESSION_URL + "?s=" + _aes_cbc_encrypt_hex(payload)
+    status, text = _http("GET", url, headers)
+    if status != 200:
+        return None, f"获取登录状态失败（HTTP {status}）"
+    data = _parse_json(text)
+    res = data.get("res") or {}
+    if not res.get("sessionid"):
+        msg = res.get("error_CN") or data.get("msg") or "获取登录状态失败"
+        return None, str(msg)
+    return {
+        "lenovoid": res.get("lenovoid"),
+        "sessionid": res.get("sessionid"),
+        "token": res.get("token"),
+    }, ""
+
+
+def _sign(session, baseinfo, deviceid):
+    headers = {
+        "baseinfo": baseinfo,
+        "unique": deviceid,
+        "User-Agent": SIGN_UA,
+        "token": session.get("token") or "",
+        "Authorization": "Lenovo " + str(session.get("sessionid") or ""),
+        "itemid": "1",
+        "sversion": "0",
+        "X-Lenovo-APPID": "1",
+        "versionCode": "1000082",
+        "Content-Type": "text/json",
+    }
+    payload = json.dumps(
+        {"uid": str(session.get("lenovoid") or ""),
+         "imei": deviceid,
+         "source": "0",
+         "sessionid": "Lenovo " + str(session.get("sessionid") or ""),
+         "time": str(int(time.time() * 1000))},
+        separators=(",", ":"))
+    status, text = _http("POST", SIGN_URL, headers,
+                         _aes_cbc_encrypt_hex(payload))
+    data = _parse_json(text)
+    res = data.get("res") or {}
+    if "已签到" in text or res.get("error_code") == 20813:
+        return "done", "", "", res.get("continueCount") or 0
+    if status != 200:
+        return "fail", f"签到请求失败（HTTP {status}）", "", 0
+    if data.get("status") != 0:
+        msg = res.get("error_CN") or data.get("msg") or "签到失败"
+        return "fail", urllib.parse.unquote(str(msg)), "", 0
+    res = data.get("res") or {}
+    reward = (res.get("rewardTips") or "").replace("\n", "、")
+    days = res.get("continueCount") or 0
+    if res.get("success"):
+        return "ok", "", reward, days
+    return "done", "", reward, days
+
+
+def notify(title, body):
+    if ql_send is None:
+        print("ℹ️ 未找到 notify.py，跳过推送；请确认青龙里已配好通知渠道")
+        return False
+    try:
+        ql_send(title, body)
+        print(f"📣 推送成功：{title}")
+        return True
+    except Exception as e:
+        print(f"⚠️ 推送失败：{e}")
+        return False
+
+
+def check_dependencies():
+    missing = []
+    for mod in REQUIRED_MODULES:
+        try:
+            __import__(mod)
+        except ImportError:
+            missing.append(mod)
+    if not missing:
+        return True
+    msg = f"缺少依赖：{', '.join(missing)}，请在青龙「依赖管理」里安装后再运行本脚本"
+    print(f"❌ {msg}")
+    notify("联想延保签到失败：缺少依赖", msg)
+    return False
+
+
+def main():
+    if not check_dependencies():
+        return 1
+    try:
+        accounts = load_accounts()
+    except ValueError as e:
+        print(f"❌ {e}")
+        notify("联想延保签到失败：凭据配置错误", str(e))
+        return 1
+
+    notify_on_noop = os.environ.get("LENOVO_NOTIFY_ON_NOOP", "0").strip() == "1"
+    multi = len(accounts) > 1
+
+    signed = []
+    done = []
+    failed = []
+    problems = []
+    failed_count = 0
+
+    for idx, (account, password, baseinfo) in enumerate(accounts, 1):
+        tag = f"账号{idx} " if multi else ""
+        print(f"── {tag}开始签到 ──")
+        info = _decode_baseinfo(baseinfo)
+        if not info:
+            print(f"❌ {tag}baseinfo 格式不对，请按脚本开头的注释重新获取自己的 baseinfo")
+            problems.append(f"{tag}baseinfo 格式不对，请按脚本开头的注释重新获取自己的 baseinfo")
+            failed_count += 1
+            continue
+        deviceid = info.get("imei", "")
+
+        ticket, err = _login(account, password, info)
+        if not ticket:
+            print(f"❌ {tag}登录失败：{err}")
+            problems.append(f"{tag}登录失败：{err}")
+            failed_count += 1
+            continue
+
+        session, err = _get_session(ticket, baseinfo, deviceid)
+        if not session:
+            print(f"❌ {tag}获取登录状态失败：{err}")
+            problems.append(f"{tag}获取登录状态失败：{err}")
+            failed_count += 1
+            continue
+
+        state, err, reward, days = _sign(session, baseinfo, deviceid)
+        if state == "ok":
+            print(f"✅ {tag}签到成功：{reward}，连续签到 {days} 天")
+            signed.append(f"{tag}签到成功：{reward}，连续签到 {days} 天")
+        elif state == "done":
+            days_text = f"，连续签到 {days} 天" if days else ""
+            print(f"⏭️ {tag}今天已经签到过啦{days_text}")
+            done.append(f"{tag}今天已经签到过啦{days_text}")
+        else:
+            print(f"❌ {tag}签到失败：{err}")
+            failed.append(f"{tag}签到失败：{err}")
+            failed_count += 1
+
+    if signed or failed or problems:
+        body = ""
+        if signed:
+            body += "签到成功：\n" + "\n".join(signed) + "\n\n"
+        if done:
+            body += "今日已签过：\n" + "\n".join(done) + "\n\n"
+        if failed:
+            body += "签到失败：\n" + "\n".join(failed) + "\n\n"
+        if problems:
+            body += "账号问题：\n" + "\n".join(problems) + "\n\n"
+        body += "请看青龙日志，失败项次日会自动重试。"
+        notify("联想延保签到成功 ✅" if not failed and not problems
+               else "联想延保签到失败 ❌", body.rstrip())
+    elif notify_on_noop:
+        notify("联想延保签到完成", "\n".join(done) if done else "全部账号今日已签过，无需再签。")
+
+    if failed_count == 0:
+        print(f"🎉 全部完成：新签 {len(signed)} 个，已签过 {len(done)} 个")
+    else:
+        print(f"⚠️ 有 {failed_count} 个失败，请看上面日志")
+    return 1 if failed_count else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
