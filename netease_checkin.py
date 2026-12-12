@@ -6,8 +6,8 @@
 # 仓库地址：https://github.com/goooxyz/qinglong-scripts
 # 依赖：无（只用 Python 自带的标准库）
 # 环境变量：
-#   MUSIC_COOKIE（必填）：网易云音乐登录 Cookie，整串复制进来最好
-#     （带上 __csrf 网页端签到更稳），只填 MUSIC_U 的值也可以
+#   MUSIC_COOKIE（必填）：网易云音乐登录 Cookie，整串复制进来
+#     （网页端签到需要整串，只填 MUSIC_U 的值只能签手机端和云贝）
 #     获取方法：浏览器登录 music.163.com，按 F12 打开开发者工具，
 #     切到“网络”页刷新一下，点任意一个请求，在请求头里复制 Cookie 整串
 #     多个账号就建多个同名变量，一个账号一条，其他变量只配一次、所有账号共用
@@ -16,7 +16,7 @@
 #   Cookie 过期、签到失败时推送一次；每天成功默认不推送。
 # 要注意什么：
 #   Cookie 一般能用很久，失效了重新按上面的方法复制一份更新变量。
-# 版本：1.0.0
+# 版本：1.0.1
 # 更新日期：2026-12-12
 
 import base64
@@ -155,15 +155,19 @@ def extract_music_u(value):
     music_u = m.group(1) if m else value
     m = re.search(r"__csrf=([^;\s]+)", value)
     csrf = m.group(1) if m else ""
-    return music_u, csrf
+    full_cookie = value if ";" in value else ""
+    return music_u, csrf, full_cookie
 
 
 class Netease:
-    def __init__(self, music_u, csrf=""):
-        self.cookie = "MUSIC_U=%s; os=pc; appver=2.9.7" % music_u
+    def __init__(self, music_u, csrf="", full_cookie=""):
+        if full_cookie:
+            self.cookie = full_cookie
+        else:
+            self.cookie = "MUSIC_U=%s; os=pc; appver=2.9.7" % music_u
+            if csrf:
+                self.cookie += "; __csrf=%s" % csrf
         self.csrf = csrf
-        if csrf:
-            self.cookie += "; __csrf=%s" % csrf
 
     def weapi(self, path, payload):
         if self.csrf:
@@ -197,6 +201,8 @@ class Netease:
 
 def sign_result(resp):
     code = resp.get("code")
+    if code == 200 and resp.get("msg") == "功能暂不支持":
+        return True, "今天已签到或暂不支持"
     if code == 200:
         point = resp.get("point")
         return True, "签到成功" + ("，+%s 经验" % point if point else "")
@@ -206,10 +212,10 @@ def sign_result(resp):
 
 
 def run_account(idx, value):
-    music_u, csrf = extract_music_u(value)
+    music_u, csrf, full_cookie = extract_music_u(value)
     if not music_u:
         return False, ["账号%d：MUSIC_COOKIE 是空的" % idx]
-    ne = Netease(music_u, csrf)
+    ne = Netease(music_u, csrf, full_cookie)
     acc = ne.account()
     profile = acc.get("profile") or {}
     if acc.get("code") != 200 or not profile:
