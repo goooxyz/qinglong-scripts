@@ -1,0 +1,277 @@
+# new Env('网易云音乐签到')
+# cron: 30 9 * * *
+# 网易云音乐签到
+# 每天自动签到（手机端、网页端）和云贝签到，攒经验和云贝。
+# 网页端有些账号会被网易云拦下，拦下也不影响另外两项，不算失败。
+# 仓库地址：https://github.com/goooxyz/qinglong-scripts
+# 依赖：无（只用 Python 自带的标准库）
+# 环境变量：
+#   MUSIC_COOKIE（必填）：网易云音乐登录 Cookie，整串复制进来最好
+#     （带上 __csrf 网页端签到更稳），只填 MUSIC_U 的值也可以
+#     获取方法：浏览器登录 music.163.com，按 F12 打开开发者工具，
+#     切到“网络”页刷新一下，点任意一个请求，在请求头里复制 Cookie 整串
+#     多个账号就建多个同名变量，一个账号一条，其他变量只配一次、所有账号共用
+#   MUSIC_NOTIFY_ON_SUCCESS（可选）：填 1 成功也推送，默认成功不推送
+# 什么时候会收到推送：
+#   Cookie 过期、签到失败时推送一次；每天成功默认不推送。
+# 要注意什么：
+#   Cookie 一般能用很久，失效了重新按上面的方法复制一份更新变量。
+# 版本：1.0.0
+# 更新日期：2026-12-12
+
+import base64
+import json
+import os
+import random
+import re
+import string
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+
+# ---- 纯 Python AES-128-CBC 加密（只加密，网易云 weapi 参数需要）----
+_SBOX = [
+    0x63,0x7c,0x77,0x7b,0xf2,0x6b,0x6f,0xc5,0x30,0x01,0x67,0x2b,0xfe,0xd7,0xab,0x76,
+    0xca,0x82,0xc9,0x7d,0xfa,0x59,0x47,0xf0,0xad,0xd4,0xa2,0xaf,0x9c,0xa4,0x72,0xc0,
+    0xb7,0xfd,0x93,0x26,0x36,0x3f,0xf7,0xcc,0x34,0xa5,0xe5,0xf1,0x71,0xd8,0x31,0x15,
+    0x04,0xc7,0x23,0xc3,0x18,0x96,0x05,0x9a,0x07,0x12,0x80,0xe2,0xeb,0x27,0xb2,0x75,
+    0x09,0x83,0x2c,0x1a,0x1b,0x6e,0x5a,0xa0,0x52,0x3b,0xd6,0xb3,0x29,0xe3,0x2f,0x84,
+    0x53,0xd1,0x00,0xed,0x20,0xfc,0xb1,0x5b,0x6a,0xcb,0xbe,0x39,0x4a,0x4c,0x58,0xcf,
+    0xd0,0xef,0xaa,0xfb,0x43,0x4d,0x33,0x85,0x45,0xf9,0x02,0x7f,0x50,0x3c,0x9f,0xa8,
+    0x51,0xa3,0x40,0x8f,0x92,0x9d,0x38,0xf5,0xbc,0xb6,0xda,0x21,0x10,0xff,0xf3,0xd2,
+    0xcd,0x0c,0x13,0xec,0x5f,0x97,0x44,0x17,0xc4,0xa7,0x7e,0x3d,0x64,0x5d,0x19,0x73,
+    0x60,0x81,0x4f,0xdc,0x22,0x2a,0x90,0x88,0x46,0xee,0xb8,0x14,0xde,0x5e,0x0b,0xdb,
+    0xe0,0x32,0x3a,0x0a,0x49,0x06,0x24,0x5c,0xc2,0xd3,0xac,0x62,0x91,0x95,0xe4,0x79,
+    0xe7,0xc8,0x37,0x6d,0x8d,0xd5,0x4e,0xa9,0x6c,0x56,0xf4,0xea,0x65,0x7a,0xae,0x08,
+    0xba,0x78,0x25,0x2e,0x1c,0xa6,0xb4,0xc6,0xe8,0xdd,0x74,0x1f,0x4b,0xbd,0x8b,0x8a,
+    0x70,0x3e,0xb5,0x66,0x48,0x03,0xf6,0x0e,0x61,0x35,0x57,0xb9,0x86,0xc1,0x1d,0x9e,
+    0xe1,0xf8,0x98,0x11,0x69,0xd9,0x8e,0x94,0x9b,0x1e,0x87,0xe9,0xce,0x55,0x28,0xdf,
+    0x8c,0xa1,0x89,0x0d,0xbf,0xe6,0x42,0x68,0x41,0x99,0x2d,0x0f,0xb0,0x54,0xbb,0x16,
+]
+_RCON = [0x01,0x02,0x04,0x08,0x10,0x20,0x40,0x80,0x1b,0x36]
+
+
+def _xtime(a):
+    a <<= 1
+    if a & 0x100:
+        a ^= 0x11b
+    return a & 0xff
+
+
+def _mul(a, b):
+    r = 0
+    while b:
+        if b & 1:
+            r ^= a
+        a = _xtime(a)
+        b >>= 1
+    return r
+
+
+def _expand_key(key):
+    w = [list(key[i:i + 4]) for i in range(0, 16, 4)]
+    for i in range(4, 44):
+        t = list(w[i - 1])
+        if i % 4 == 0:
+            t = [_SBOX[t[1]] ^ _RCON[i // 4 - 1], _SBOX[t[2]], _SBOX[t[3]], _SBOX[t[0]]]
+        w.append([w[i - 4][j] ^ t[j] for j in range(4)])
+    return w
+
+
+def _encrypt_block(block, w):
+    s = [[block[r + 4 * c] for c in range(4)] for r in range(4)]
+
+    def add_round(rnd):
+        for c in range(4):
+            for r in range(4):
+                s[r][c] ^= w[rnd * 4 + c][r]
+
+    add_round(0)
+    for rnd in range(1, 11):
+        for r in range(4):
+            for c in range(4):
+                s[r][c] = _SBOX[s[r][c]]
+        for r in range(1, 4):
+            s[r] = s[r][r:] + s[r][:r]
+        if rnd < 10:
+            for c in range(4):
+                a = [s[r][c] for r in range(4)]
+                s[0][c] = _mul(a[0], 2) ^ _mul(a[1], 3) ^ a[2] ^ a[3]
+                s[1][c] = a[0] ^ _mul(a[1], 2) ^ _mul(a[2], 3) ^ a[3]
+                s[2][c] = a[0] ^ a[1] ^ _mul(a[2], 2) ^ _mul(a[3], 3)
+                s[3][c] = _mul(a[0], 3) ^ a[1] ^ a[2] ^ _mul(a[3], 2)
+        add_round(rnd)
+    return bytes(s[r][c] for c in range(4) for r in range(4))
+
+
+def aes_cbc_encrypt(data, key, iv):
+    w = _expand_key(key)
+    pad = 16 - len(data) % 16
+    data = data + bytes([pad]) * pad
+    out = b""
+    prev = iv
+    for i in range(0, len(data), 16):
+        block = bytes(a ^ b for a, b in zip(data[i:i + 16], prev))
+        prev = _encrypt_block(block, w)
+        out += prev
+    return out
+
+
+# ---- 网易云 weapi 参数加密 ----
+_PRESET_KEY = b"0CoJUm6Qyw8W8jud"
+_IV = b"0102030405060708"
+_RSA_E = 0x10001
+_RSA_N = int(
+    "00e0b509f6259df8642dbc35662901477df22677ec152b5ff68ace615bb7b725152b3ab17a876aea8a5aa76d2e417629ec4ee341f56135fccf695280104e0312ecbda92557c93870114af6c9d05c4f7f0c3685b7a46bee255932575cce10b424d813cfe4875d3e82047b97ddef52741d546b8e289dc6935b3ece0462db0a22b8e7",
+    16)
+
+
+def weapi_params(payload):
+    text = json.dumps(payload).encode()
+    secret = "".join(random.choice(string.ascii_letters + string.digits) for _ in range(16))
+    enc = aes_cbc_encrypt(text, _PRESET_KEY, _IV)
+    enc = aes_cbc_encrypt(base64.b64encode(enc), secret.encode(), _IV)
+    params = base64.b64encode(enc).decode()
+    m = int.from_bytes(secret[::-1].encode(), "big")
+    enc_sec_key = format(pow(m, _RSA_E, _RSA_N), "0256x")
+    return {"params": params, "encSecKey": enc_sec_key}
+
+
+def load_notify():
+    try:
+        from notify import send
+        return send
+    except Exception:
+        return None
+
+
+def extract_music_u(value):
+    value = value.strip()
+    m = re.search(r"MUSIC_U=([^;\s]+)", value)
+    music_u = m.group(1) if m else value
+    m = re.search(r"__csrf=([^;\s]+)", value)
+    csrf = m.group(1) if m else ""
+    return music_u, csrf
+
+
+class Netease:
+    def __init__(self, music_u, csrf=""):
+        self.cookie = "MUSIC_U=%s; os=pc; appver=2.9.7" % music_u
+        self.csrf = csrf
+        if csrf:
+            self.cookie += "; __csrf=%s" % csrf
+
+    def weapi(self, path, payload):
+        if self.csrf:
+            path += "?csrf_token=" + urllib.parse.quote(self.csrf)
+        data = urllib.parse.urlencode(weapi_params(payload)).encode()
+        req = urllib.request.Request(
+            "https://music.163.com" + path, data=data, method="POST",
+            headers={"User-Agent": UA, "Cookie": self.cookie,
+                     "Referer": "https://music.163.com/",
+                     "Content-Type": "application/x-www-form-urlencoded"})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return json.loads(resp.read().decode("utf-8", "replace"))
+        except urllib.error.HTTPError as e:
+            try:
+                return json.loads(e.read().decode("utf-8", "replace"))
+            except Exception:
+                return {"code": e.code}
+        except Exception as e:
+            return {"code": -999, "message": str(e)}
+
+    def account(self):
+        return self.weapi("/weapi/nuser/account/get", {})
+
+    def daily_sign(self, sign_type):
+        return self.weapi("/weapi/point/dailyTask", {"type": sign_type})
+
+    def yunbei_sign(self):
+        return self.weapi("/weapi/pointmall/user/sign", {})
+
+
+def sign_result(resp):
+    code = resp.get("code")
+    if code == 200:
+        point = resp.get("point")
+        return True, "签到成功" + ("，+%s 经验" % point if point else "")
+    if code == -2:
+        return True, "今天已签到"
+    return False, resp.get("message") or resp.get("msg") or ("错误码 %s" % code)
+
+
+def run_account(idx, value):
+    music_u, csrf = extract_music_u(value)
+    if not music_u:
+        return False, ["账号%d：MUSIC_COOKIE 是空的" % idx]
+    ne = Netease(music_u, csrf)
+    acc = ne.account()
+    profile = acc.get("profile") or {}
+    if acc.get("code") != 200 or not profile:
+        return False, ["账号%d：Cookie 已过期或未登录，请重新登录 music.163.com 复制 Cookie 更新变量" % idx]
+    logs = ["%s" % (profile.get("nickname") or "账号%d" % idx)]
+    ok = True
+    good, msg = sign_result(ne.daily_sign(0))
+    logs.append("手机端：%s" % msg)
+    ok = ok and good
+    resp = ne.daily_sign(1)
+    good, msg = sign_result(resp)
+    if not good and resp.get("code") == 403:
+        logs.append("网页端：被网易云拦下了，不影响另外两项")
+    else:
+        logs.append("网页端：%s" % msg)
+        ok = ok and good
+    resp = ne.yunbei_sign()
+    if resp.get("code") == 200:
+        data = resp.get("data") or {}
+        if data.get("sign"):
+            num = data.get("yunbeiNum")
+            logs.append("云贝：签到成功" + ("，+%s 云贝" % num if num else ""))
+        else:
+            logs.append("云贝：今天已签到")
+    else:
+        logs.append("云贝：%s" % (resp.get("message") or resp.get("msg") or ("错误码 %s" % resp.get("code"))))
+        ok = False
+    return ok, logs
+
+
+def main():
+    values = []
+    for line in os.environ.get("MUSIC_COOKIE", "").replace("\r", "\n").split("\n"):
+        for token in line.split("|"):
+            if token.strip():
+                values.append(token.strip())
+    notify_on_success = os.environ.get("MUSIC_NOTIFY_ON_SUCCESS") == "1"
+    send = load_notify()
+
+    if not values:
+        msg = "没有配置 MUSIC_COOKIE，请按脚本头说明添加环境变量"
+        print(msg)
+        if send:
+            send("网易云音乐签到", msg)
+        return 1
+
+    all_ok = True
+    report = []
+    for i, value in enumerate(values, 1):
+        try:
+            ok, logs = run_account(i, value)
+        except Exception as e:
+            ok, logs = False, ["账号%d：运行出错 %s" % (i, e)]
+        all_ok = all_ok and ok
+        for line in logs:
+            print(line)
+        report.extend(logs)
+
+    if send and (not all_ok or notify_on_success):
+        send("网易云音乐签到" + ("完成" if all_ok else "有失败"), "\n".join(report))
+    return 0 if all_ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
