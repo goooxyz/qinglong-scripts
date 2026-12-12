@@ -19,8 +19,8 @@
 #   上传的步数是随机生成的，小米运动 App 里显示的就是这个数；
 #   小米运动的密码改了，要同步改这里的变量；
 #   如果小米运动改了登录方式导致脚本跑不通，会推送提醒。
-# 版本：1.0.0
-# 更新日期：2026-12-11
+# 版本：1.0.1
+# 更新日期：2026-12-12
 
 import hashlib
 import json
@@ -110,7 +110,10 @@ def _get_access(phone, password):
     }).encode("utf-8")
     headers = {
         "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-        "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 14_7_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/14.1.2",
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:124.0) Gecko/20100101 Firefox/124.0",
+        "Origin": "https://user.zepp.com",
+        "Referer": "https://user.zepp.com/",
+        "app_name": "com.huami.webapp",
     }
     status, text, location = _http_no_redirect("POST", url, headers=headers, data=body)
     if location:
