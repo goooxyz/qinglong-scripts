@@ -1,0 +1,302 @@
+# new Env('B站每日任务')
+# cron: 0 10 * * *
+# B站每日任务
+# 每天自动做 B站每日任务：登录、观看视频、分享视频、投币，
+# 顺带直播签到、漫画签到、银瓜子换硬币，攒经验升级。
+# 仓库地址：https://github.com/goooxyz/qinglong-scripts
+# 依赖：无（只用 Python 自带的标准库）
+# 环境变量：
+#   BILI_COOKIE（必填）：B站登录 Cookie，整串复制进来
+#     获取方法：浏览器登录 bilibili.com，按 F12 打开开发者工具，
+#     切到“网络”页刷新一下，点任意一个请求，在请求头里复制 Cookie 整串
+#     多个账号就建多个同名变量，一个账号一条，其他变量只配一次、所有账号共用
+#   BILI_COIN_NUM（可选）：每天投几个币，默认 5，填 0 表示不投币
+#     投币每天最多给 50 经验（5 个币），硬币不够时有多少投多少
+#   BILI_NOTIFY_ON_SUCCESS（可选）：填 1 成功也推送，默认成功不推送
+# 什么时候会收到推送：
+#   Cookie 过期、任务没做完时推送一次；每天成功默认不推送。
+# 要注意什么：
+#   Cookie 一般能用很久，失效了重新按上面的方法复制一份更新变量；
+#   投币是真花硬币的，不想投就把 BILI_COIN_NUM 填 0。
+# 版本：1.0.0
+# 更新日期：2026-12-12
+
+import hashlib
+import json
+import os
+import random
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+
+MIXIN_KEY_ENC_TAB = [
+    46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49,
+    33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13, 37, 48, 7, 16, 24, 55, 40,
+    61, 26, 17, 0, 1, 60, 51, 30, 4, 22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11,
+    36, 20, 34, 44, 52,
+]
+
+
+def load_notify():
+    try:
+        from notify import send
+        return send
+    except Exception:
+        return None
+
+
+def http(method, url, cookie, data=None, referer="https://www.bilibili.com/"):
+    headers = {"User-Agent": UA, "Cookie": cookie, "Referer": referer}
+    body = None
+    if data is not None:
+        body = urllib.parse.urlencode(data).encode()
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+    req = urllib.request.Request(url, data=body, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        try:
+            return json.loads(e.read().decode("utf-8", "replace"))
+        except Exception:
+            return {"code": e.code, "message": "HTTP %s" % e.code}
+    except Exception as e:
+        return {"code": -999, "message": str(e)}
+
+
+def parse_cookie(cookie):
+    out = {}
+    for part in cookie.split(";"):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            out[k.strip()] = v.strip()
+    return out
+
+
+def get_mixin_key(img_key, sub_key):
+    raw = img_key + sub_key
+    return "".join(raw[i] for i in MIXIN_KEY_ENC_TAB)[:32]
+
+
+def wbi_sign(params, mixin_key):
+    params = dict(params)
+    params["wts"] = int(time.time())
+    items = sorted(params.items())
+    query = urllib.parse.urlencode(
+        {k: "".join(c for c in str(v) if c not in "!'()*") for k, v in items})
+    params["w_rid"] = hashlib.md5((query + mixin_key).encode()).hexdigest()
+    return params
+
+
+class Bili:
+    def __init__(self, cookie):
+        self.cookie = cookie.strip()
+        kv = parse_cookie(self.cookie)
+        self.csrf = kv.get("bili_jct", "")
+        self.mixin_key = ""
+
+    def get(self, url, referer="https://www.bilibili.com/"):
+        return http("GET", url, self.cookie, referer=referer)
+
+    def post(self, url, data, referer="https://www.bilibili.com/"):
+        return http("POST", url, self.cookie, data=data, referer=referer)
+
+    def nav(self):
+        r = self.get("https://api.bilibili.com/x/web-interface/nav")
+        data = r.get("data") or {}
+        wbi = data.get("wbi_img") or {}
+        img = re.search(r"/([0-9a-f]+)\.png", wbi.get("img_url", ""))
+        sub = re.search(r"/([0-9a-f]+)\.png", wbi.get("sub_url", ""))
+        if img and sub:
+            self.mixin_key = get_mixin_key(img.group(1), sub.group(1))
+        return r
+
+    def reward_status(self):
+        r = self.get("https://api.bilibili.com/x/member/web/exp/reward")
+        return r.get("data") or {}
+
+    def popular_videos(self):
+        params = {"ps": 20, "pn": 1}
+        if self.mixin_key:
+            params = wbi_sign(params, self.mixin_key)
+        url = "https://api.bilibili.com/x/web-interface/popular?" + urllib.parse.urlencode(params)
+        r = self.get(url)
+        lst = ((r.get("data") or {}).get("list")) or []
+        return [v for v in lst if v.get("aid") and v.get("cid")]
+
+    def watch(self, video):
+        r = self.post("https://api.bilibili.com/x/click-interface/web/heartbeat", {
+            "aid": video["aid"], "cid": video["cid"],
+            "played_time": random.randint(30, 90),
+            "realtime": random.randint(30, 90),
+            "start_ts": int(time.time()), "type": 3,
+            "dt": 2, "play_type": 1, "csrf": self.csrf,
+        }, referer="https://www.bilibili.com/video/%s" % video.get("bvid", ""))
+        return r.get("code") == 0
+
+    def share(self, video):
+        r = self.post("https://api.bilibili.com/x/web-interface/share/add", {
+            "aid": video["aid"], "csrf": self.csrf,
+        }, referer="https://www.bilibili.com/video/%s" % video.get("bvid", ""))
+        return r.get("code") == 0
+
+    def coined(self, aid):
+        r = self.get("https://api.bilibili.com/x/web-interface/archive/coins?aid=%s" % aid)
+        return ((r.get("data") or {}).get("multiply") or 0) > 0
+
+    def coin(self, video):
+        r = self.post("https://api.bilibili.com/x/web-interface/coin/add", {
+            "aid": video["aid"], "multiply": 1, "select_like": 1,
+            "cross_domain": "true", "csrf": self.csrf,
+        }, referer="https://www.bilibili.com/video/%s" % video.get("bvid", ""))
+        return r
+
+    def live_sign(self):
+        r = self.get("https://api.live.bilibili.com/xlive/web-ucenter/v1/sign/DoSign",
+                     referer="https://live.bilibili.com/")
+        if r.get("code") == 0:
+            return "直播签到成功"
+        msg = r.get("message") or ""
+        if "已签到" in msg or r.get("code") == 1011040:
+            return "直播今天已签到"
+        return None
+
+    def manga_sign(self):
+        r = self.post("https://manga.bilibili.com/twirp/activity.v1.Activity/ClockIn",
+                      {"platform": "android"}, referer="https://manga.bilibili.com/")
+        if r.get("code") == 0:
+            return "漫画签到成功"
+        if "已签到" in (r.get("msg") or "") or r.get("code") == 1000006:
+            return "漫画今天已签到"
+        return None
+
+    def silver2coin(self):
+        r = self.post("https://api.live.bilibili.com/xlive/revenue/v1/wallet/silver2coin",
+                      {"csrf_token": self.csrf, "csrf": self.csrf},
+                      referer="https://live.bilibili.com/")
+        if r.get("code") == 0:
+            return "银瓜子换硬币成功"
+        return None
+
+
+def run_account(idx, cookie, coin_num):
+    logs = []
+    bili = Bili(cookie)
+    if not bili.csrf:
+        return False, ["账号%d：Cookie 里缺 bili_jct，复制不完整，请重新复制整串 Cookie" % idx]
+    nav = bili.nav()
+    data = nav.get("data") or {}
+    if nav.get("code") != 0 or not data.get("isLogin"):
+        return False, ["账号%d：Cookie 已过期或未登录，请重新登录 bilibili.com 复制 Cookie 更新变量" % idx]
+    uname = data.get("uname") or "账号%d" % idx
+    level = (data.get("level_info") or {}).get("current_level", "?")
+    balance = data.get("money", 0)
+    logs.append("%s（Lv%s，硬币 %s）" % (uname, level, balance))
+
+    status = bili.reward_status()
+    need_watch = not status.get("watch")
+    need_share = not status.get("share")
+    coined_today = status.get("coins") or 0
+    need_coin = max(0, min(coin_num, 5) - coined_today)
+    logs.append("今日任务：登录%s，观看%s，分享%s，已投币 %d 个"
+                % ("已完成" if status.get("login") else "未完成",
+                   "已完成" if not need_watch else "待做",
+                   "已完成" if not need_share else "待做", coined_today))
+
+    videos = []
+    if need_watch or need_share or need_coin:
+        videos = bili.popular_videos()
+        if not videos:
+            logs.append("取不到热门视频列表，观看/分享/投币跳过")
+    random.shuffle(videos)
+
+    ok = True
+    if need_watch and videos:
+        if bili.watch(videos[0]):
+            logs.append("观看视频完成")
+        else:
+            logs.append("观看视频失败")
+            ok = False
+    if need_share and videos:
+        v = videos[1] if len(videos) > 1 else videos[0]
+        if bili.share(v):
+            logs.append("分享视频完成")
+        else:
+            logs.append("分享视频失败")
+            ok = False
+    if need_coin and videos:
+        if balance <= 0:
+            logs.append("硬币不足，投币跳过")
+        else:
+            done = 0
+            for v in videos:
+                if done >= need_coin or done >= balance:
+                    break
+                if bili.coined(v["aid"]):
+                    continue
+                r = bili.coin(v)
+                if r.get("code") == 0:
+                    done += 1
+                    time.sleep(random.uniform(2, 4))
+                else:
+                    logs.append("投币失败：%s" % (r.get("message") or r.get("code")))
+                    break
+            logs.append("投币完成 %d 个" % done)
+            if done < need_coin and balance >= need_coin:
+                ok = False
+
+    for fn in (bili.live_sign, bili.manga_sign, bili.silver2coin):
+        try:
+            msg = fn()
+        except Exception:
+            msg = None
+        if msg:
+            logs.append(msg)
+    return ok, logs
+
+
+def main():
+    cookies = []
+    for line in os.environ.get("BILI_COOKIE", "").replace("\r", "\n").split("\n"):
+        for token in line.split("|"):
+            if token.strip():
+                cookies.append(token.strip())
+    try:
+        coin_num = int(os.environ.get("BILI_COIN_NUM", "5"))
+    except ValueError:
+        coin_num = 5
+    notify_on_success = os.environ.get("BILI_NOTIFY_ON_SUCCESS") == "1"
+    send = load_notify()
+
+    if not cookies:
+        msg = "没有配置 BILI_COOKIE，请按脚本头说明添加环境变量"
+        print(msg)
+        if send:
+            send("B站每日任务", msg)
+        return 1
+
+    all_ok = True
+    report = []
+    for i, cookie in enumerate(cookies, 1):
+        try:
+            ok, logs = run_account(i, cookie, coin_num)
+        except Exception as e:
+            ok, logs = False, ["账号%d：运行出错 %s" % (i, e)]
+        all_ok = all_ok and ok
+        for line in logs:
+            print(line)
+        report.extend(logs)
+
+    if send and (not all_ok or notify_on_success):
+        send("B站每日任务" + ("完成" if all_ok else "有失败"), "\n".join(report))
+    return 0 if all_ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
