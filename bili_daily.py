@@ -18,7 +18,7 @@
 # 要注意什么：
 #   Cookie 一般能用很久，失效了重新按上面的方法复制一份更新变量；
 #   投币是真花硬币的，不想投就把 BILI_COIN_NUM 填 0。
-# 版本：1.0.0
+# 版本：1.0.1
 # 更新日期：2026-12-12
 
 import hashlib
@@ -165,16 +165,17 @@ class Bili:
         msg = r.get("message") or ""
         if "已签到" in msg or r.get("code") == 1011040:
             return "直播今天已签到"
-        return None
+        return "直播签到未成功%s" % (("：" + msg) if msg else "")
 
     def manga_sign(self):
         r = self.post("https://manga.bilibili.com/twirp/activity.v1.Activity/ClockIn",
                       {"platform": "android"}, referer="https://manga.bilibili.com/")
         if r.get("code") == 0:
             return "漫画签到成功"
-        if "已签到" in (r.get("msg") or "") or r.get("code") == 1000006:
+        msg = r.get("msg") or r.get("message") or ""
+        if "已签到" in msg or r.get("code") == 1000006:
             return "漫画今天已签到"
-        return None
+        return "漫画签到未成功%s" % (("：" + msg) if msg else "")
 
     def silver2coin(self):
         r = self.post("https://api.live.bilibili.com/xlive/revenue/v1/wallet/silver2coin",
@@ -182,7 +183,8 @@ class Bili:
                       referer="https://live.bilibili.com/")
         if r.get("code") == 0:
             return "银瓜子换硬币成功"
-        return None
+        msg = r.get("message") or r.get("msg") or ""
+        return "银瓜子换硬币未成功%s" % (("：" + msg) if msg else "（可能银瓜子不够）")
 
 
 def run_account(idx, cookie, coin_num):
@@ -251,11 +253,12 @@ def run_account(idx, cookie, coin_num):
             if done < need_coin and balance >= need_coin:
                 ok = False
 
-    for fn in (bili.live_sign, bili.manga_sign, bili.silver2coin):
+    for name, fn in (("直播签到", bili.live_sign), ("漫画签到", bili.manga_sign),
+                     ("银瓜子换硬币", bili.silver2coin)):
         try:
             msg = fn()
         except Exception:
-            msg = None
+            msg = name + "未成功（网络异常）"
         if msg:
             logs.append(msg)
     return ok, logs
