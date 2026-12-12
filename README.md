@@ -71,3 +71,4 @@
 | [lenovo_checkin.py](lenovo_checkin.py) | 联想延保每日签到 | `30 8 * * *` | `LENOVO_AUTH`、`LENOVO_BASEINFO`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/lenovo_checkin.py |
 | [xiaomi_steps.py](xiaomi_steps.py) | 小米运动步数 | `30 6 * * *` | `MI_AUTH`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/xiaomi_steps.py |
 | [bili_daily.py](bili_daily.py) | B站每日任务（观看、分享、投币、签到） | `0 10 * * *` | `BILI_COOKIE`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/bili_daily.py |
+| [tieba_checkin.py](tieba_checkin.py) | 百度贴吧签到（关注的吧全签） | `30 7 * * *` | `TIEBA_BDUSS`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/tieba_checkin.py |
