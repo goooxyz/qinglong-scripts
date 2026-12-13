@@ -8,8 +8,8 @@
 #   MI_AUTH（必填）：小米运动账号，格式：手机号&密码，例如 13800000000&你的密码
 #     账号就是小米运动 App 登录用的手机号，密码就是 App 的登录密码
 #     多个账号就建多个同名变量，一个账号一条，其他变量只配一次、所有账号共用
-#   MI_MIN_STEP（可选）：每天步数下限，默认 10000
-#   MI_MAX_STEP（可选）：每天步数上限，默认 20000
+#   MI_STEP_RANGE（可选）：每天步数范围，格式：最小步数-最大步数，例如 18000-20000
+#     不配这个变量就用脚本预设的 18000-20000，在这个范围内随机生成步数
 #   MI_GOAL（可选）：步数目标，默认 8000
 #   MI_NOTIFY_ON_SUCCESS（可选）：填 1 成功也推送，默认成功不推送
 # 什么时候会收到推送：
@@ -19,8 +19,8 @@
 #   上传的步数是随机生成的，小米运动 App 里显示的就是这个数；
 #   小米运动的密码改了，要同步改这里的变量；
 #   如果小米运动改了登录方式导致脚本跑不通，会推送提醒。
-# 版本：1.0.1
-# 更新日期：2026-12-12
+# 版本：1.0.2
+# 更新日期：2026-12-14
 
 import hashlib
 import json
@@ -271,6 +271,18 @@ def _int_env(name, default):
         return default
 
 
+def _step_range():
+    raw = os.environ.get("MI_STEP_RANGE", "").strip() or "18000-20000"
+    try:
+        lo, hi = raw.split("-", 1)
+        lo, hi = int(lo.strip()), int(hi.strip())
+        if lo > hi:
+            lo, hi = hi, lo
+        return lo, hi
+    except Exception:
+        return 18000, 20000
+
+
 def _notify(title, content):
     if _notify_send is None:
         print("推送不可用（缺少通知文件），请检查青龙面板的通知文件是否正常")
@@ -297,8 +309,7 @@ def main():
         print("没有配账号：请在青龙面板建环境变量 MI_AUTH，格式：手机号&密码")
         _notify("小米运动步数失败", "没有配账号：请在青龙面板建环境变量 MI_AUTH，格式：手机号&密码")
         return 1
-    min_step = _int_env("MI_MIN_STEP", 10000)
-    max_step = _int_env("MI_MAX_STEP", 20000)
+    min_step, max_step = _step_range()
     if min_step < 0:
         min_step = 0
     if max_step < min_step:
