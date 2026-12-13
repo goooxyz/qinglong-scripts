@@ -6,14 +6,16 @@ cron: 30 8 * * *
 """
 # 联想延保每日签到脚本（青龙面板用）
 #
-# 版本：1.0.4
+# 版本：1.0.5
 # 更新日期：2026-12-13
 # 仓库地址：https://github.com/goooxyz/qinglong-scripts
 # 依赖：无，不用安装任何东西，青龙自带 Python3 就能跑。
 #
 # 这个脚本是干嘛的：
 #   每天自动帮你去联想俱乐部签到一次，领延保天数、乐豆和积分，
-#   已经签过的自动跳过。签完还会查一下当前累计的延保天数、
+#   已经签过的自动跳过。签到页的日常浏览任务（浏览几秒得乐豆）
+#   和会员中心“天天赚乐豆”的浏览任务也会顺带做掉。
+#   签完还会查一下当前累计的延保天数、
 #   积分和乐豆总数，一起写进日志和推送里。
 #   只签到和查询，不发帖、不买东西。
 #
@@ -450,6 +452,197 @@ def _totals(session):
     return "，".join(parts)
 
 
+def _daily_tasks(session, deviceid):
+    """做签到页日常浏览任务，返回 (完成个数, 乐豆合计)；失败返回 (0, 0)，不影响签到。"""
+    if not session.get("cookieval") or not session.get("lenovoid"):
+        return 0, 0
+    import http.cookiejar
+    ua = ("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 "
+          "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36")
+    jar = http.cookiejar.CookieJar()
+    jar.set_cookie(http.cookiejar.Cookie(
+        0, session.get("cookiekey", "cerp-passport"),
+        session.get("cookieval") or "", None, False, ".lenovo.com.cn",
+        True, True, "/", True, True, None, False, None, None, {}))
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(jar))
+
+    def call(url):
+        req = urllib.request.Request(url, headers={
+            "User-Agent": ua, "Referer": "https://mclub.lenovo.com.cn/sign"})
+        try:
+            with opener.open(req, timeout=20) as resp:
+                return resp.read().decode("utf-8", "replace")
+        except Exception:
+            return ""
+
+    def jsonp(text):
+        text = text.strip()
+        if text.startswith("cb(") and text.endswith(")"):
+            text = text[3:-1]
+        return _parse_json(text)
+
+    sts = "e40e7004-4c8a-4963-8564-31271a8337d8"
+    q = urllib.parse.urlencode({
+        "sts": sts, "source": "11", "status": "0", "orderBy": "1",
+        "pageNum": "1", "pageSize": "999", "lenovoId": session["lenovoid"],
+        "bu": "2", "continueSignDays": "", "deviceId": deviceid,
+        "appType": "31", "Devicetoken": "", "callback": "cb"})
+    data = jsonp(call("https://i.lenovo.com.cn/taskCenter/getAllTask.jhtml?" + q))
+    rows = ((data.get("data") or {}).get("rows") or []) if isinstance(data, dict) else []
+    todo = [r for r in rows
+            if str(r.get("type")) == "9" and str(r.get("finished")) == "0"
+            and r.get("code")]
+    done_count = 0
+    ledou = 0
+    for r in todo:
+        code = r["code"]
+        wait = int(r.get("taskRequireSecond") or 8) + 1
+        for opt in ("1", "2"):
+            if opt == "2":
+                time.sleep(wait)
+            q = urllib.parse.urlencode({
+                "opt": opt, "taskCode": code,
+                "lenovoId": session["lenovoid"], "sts": sts,
+                "Devicetoken": "", "callback": "cb"})
+            res = jsonp(call(
+                "https://i.lenovo.com.cn/taskCenter/viewTask/opt.jhtml?" + q))
+            if not (isinstance(res, dict) and res.get("data") is True):
+                break
+        else:
+            done_count += 1
+            ledou += int(r.get("ledouValue") or 0)
+            print(f"🧩 日常任务完成：{r.get('name')}，+{r.get('ledouValue') or 0} 乐豆")
+    return done_count, ledou
+
+
+def _sign_key():
+    """会员中心接口需要的签名（随机数 RSA 加密），失败返回空串。"""
+    import base64
+    import random
+    parts = ["MFwwDQYJKoZIhvcNAQEBBQADSwAwSAJB", "L7qpP6mG6ZHdDKEIdTqQDo/WQ",
+             "6NaWftXwOTHnnbnwUEX2/2jI4qALxRWMliYI80cszh6", "ySbap0KIljDCN",
+             "w0CAwEAAQ=="]
+    key = ""
+    for i, part in enumerate(parts):
+        key += part + ["A", "b", "C", "D", ""][i]
+    der = base64.b64decode(key)
+
+    def read_len(d, i):
+        length = d[i]
+        i += 1
+        if length & 0x80:
+            k = length & 0x7F
+            length = int.from_bytes(d[i:i + k], "big")
+            i += k
+        return length, i
+
+    def read_tlv(d, i):
+        i += 1
+        length, i = read_len(d, i)
+        return d[i:i + length], i + length
+
+    spki, _ = read_tlv(der, 0)
+    _, nxt = read_tlv(spki, 0)
+    bitstr, _ = read_tlv(spki, nxt)
+    rsaseq, _ = read_tlv(bitstr[1:], 0)
+    nbytes, nxt = read_tlv(rsaseq, 0)
+    ebytes, _ = read_tlv(rsaseq, nxt)
+    n = int.from_bytes(nbytes, "big")
+    e = int.from_bytes(ebytes, "big")
+    digits = str(random.randint(0, 99999999))
+    mp = ["cD", "BT", "Uzn", "Po", "Luu", "Yhc", "Cj", "FP", "al", "Tq"]
+    plain = (digits + ":" + "".join(mp[int(c)] for c in digits)).encode()
+    k = (n.bit_length() + 7) // 8
+    ps = bytes(random.randint(1, 255) for _ in range(k - len(plain) - 3))
+    em = b"\x00\x02" + ps + b"\x00" + plain
+    cipher = pow(int.from_bytes(em, "big"), e, n)
+    return base64.b64encode(cipher.to_bytes(k, "big")).decode()
+
+
+def _member_tasks(session):
+    """做会员中心“天天赚乐豆”浏览任务，返回 (完成个数, 乐豆合计)；失败返回 (0, 0)。"""
+    if not session.get("cookieval") or not session.get("lenovoid"):
+        return 0, 0
+    import http.cookiejar
+    ua = ("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 "
+          "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36")
+    jar = http.cookiejar.CookieJar()
+    jar.set_cookie(http.cookiejar.Cookie(
+        0, session.get("cookiekey", "cerp-passport"),
+        session.get("cookieval") or "", None, False, ".lenovo.com.cn",
+        True, True, "/", True, True, None, False, None, None, {}))
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(jar))
+    base = "https://mmembership.lenovo.com.cn"
+    headers = {"User-Agent": ua, "tenantId": "25",
+               "lenovoId": session["lenovoid"],
+               "accessToken": session.get("cookieval") or "",
+               "serviceToken": "", "clientId": "2",
+               "Content-Type": "application/json",
+               "Referer": base + "/app"}
+
+    def call(url, hdrs):
+        req = urllib.request.Request(url, data=b"{}", headers=hdrs)
+        try:
+            with opener.open(req, timeout=20) as resp:
+                return _parse_json(resp.read().decode("utf-8", "replace"))
+        except Exception:
+            return {}
+
+    # 先打开会员中心页面让登录状态生效
+    try:
+        req = urllib.request.Request(base + "/app",
+                                     headers={"User-Agent": ua})
+        opener.open(req, timeout=20).read()
+    except Exception:
+        pass
+    hdrs = dict(headers)
+    hdrs["signKey"] = _sign_key()
+    data = call(base + "/member-center-api/v2/access/ssoCheck"
+                f"?lenovoId={session['lenovoid']}&unionId=&clientId=2", hdrs)
+    token = (data.get("data") or {}).get("serviceToken")
+    if not token:
+        return 0, 0
+    headers["serviceToken"] = token
+    profile = call(base + "/member-hp-webapi/v1/user/getUserProfileInformation"
+                   f"?lenovoId={session['lenovoid']}", headers)
+    membership = ((profile.get("data") or {}).get("levelMembershipVo")
+                  or {}).get("membershipId")
+    headers["memberIds"] = str(membership or "")
+    headers["channelId"] = "1"
+    data = call(base + "/member-hp-task-center/v1/task/getUserTaskList",
+                headers)
+    rows = data.get("data") or []
+    done_count = 0
+    ledou = 0
+    for task in rows:
+        if task.get("taskState") != 0 or task.get("type") == 13:
+            continue
+        task_id = task.get("taskId")
+        if not task_id:
+            continue
+        sel = call(base + "/member-hp-task-center/v1/checkin/selectTaskPrize"
+                   f"?taskId={task_id}&channelId=1", headers)
+        if str(sel.get("code")) != "0":
+            continue
+        time.sleep(1)
+        fin = call(base + "/member-hp-task-center/v1/Task/userFinishTask"
+                   f"?taskId={task_id}&channelId=1&state=1", headers)
+        if str(fin.get("code")) == "0":
+            gain = 0
+            gifts = (task.get("taskGiftTypeResVos") or {}).get(
+                "conventionalGiftTypes") or []
+            for gift in gifts:
+                if gift.get("giftFormat") == 6:
+                    gain += int(gift.get("goodsCount") or 0)
+            done_count += 1
+            ledou += gain
+            print(f"🧩 天天赚乐豆完成：{task.get('name')}，+{gain} 乐豆")
+        time.sleep(2)
+    return done_count, ledou
+
+
 def notify(title, body):
     if ql_send is None:
         print("ℹ️ 未找到 notify.py，跳过推送；请确认青龙里已配好通知渠道")
@@ -523,8 +716,24 @@ def main():
             continue
 
         state, err, reward, days = _sign(session, baseinfo, deviceid)
+        tasks_text = ""
+        if state in ("ok", "done"):
+            try:
+                task_count, task_ledou = _daily_tasks(session, deviceid)
+            except Exception as e:
+                print(f"⚠️ 日常任务出错（不影响签到）：{e}")
+                task_count, task_ledou = 0, 0
+            try:
+                member_count, member_ledou = _member_tasks(session)
+            except Exception as e:
+                print(f"⚠️ 天天赚乐豆出错（不影响签到）：{e}")
+                member_count, member_ledou = 0, 0
+            task_count += member_count
+            task_ledou += member_ledou
+            if task_count:
+                tasks_text = f"；日常任务 {task_count} 个，+{task_ledou} 乐豆"
         totals = _totals(session) if state in ("ok", "done") else ""
-        totals_text = f"；{totals}" if totals else ""
+        totals_text = tasks_text + (f"；{totals}" if totals else "")
         if state == "ok":
             print(f"✅ {tag}签到成功：{reward}，连续签到 {days} 天{totals_text}")
             signed.append(f"{tag}签到成功：{reward}，连续签到 {days} 天{totals_text}")
