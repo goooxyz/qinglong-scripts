@@ -6,14 +6,16 @@ cron: 30 8 * * *
 """
 # 联想延保每日签到脚本（青龙面板用）
 #
-# 版本：1.0.3
-# 更新日期：2026-12-11
+# 版本：1.0.4
+# 更新日期：2026-12-13
 # 仓库地址：https://github.com/goooxyz/qinglong-scripts
 # 依赖：无，不用安装任何东西，青龙自带 Python3 就能跑。
 #
 # 这个脚本是干嘛的：
 #   每天自动帮你去联想俱乐部签到一次，领延保天数、乐豆和积分，
-#   已经签过的自动跳过。只签到，不发帖、不买东西。
+#   已经签过的自动跳过。签完还会查一下当前累计的延保天数、
+#   积分和乐豆总数，一起写进日志和推送里。
+#   只签到和查询，不发帖、不买东西。
 #
 # 青龙里这样配：
 #   定时任务：新建任务，名称 联想延保签到，命令 task lenovo_checkin.py，
@@ -64,6 +66,7 @@ cron: 30 8 * * *
 import base64
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -344,6 +347,8 @@ def _get_session(ticket, baseinfo, deviceid):
         "lenovoid": res.get("lenovoid"),
         "sessionid": res.get("sessionid"),
         "token": res.get("token"),
+        "cookiekey": res.get("cookiekey") or "cerp-passport",
+        "cookieval": res.get("cookieval") or "",
     }, ""
 
 
@@ -384,6 +389,65 @@ def _sign(session, baseinfo, deviceid):
     if res.get("success"):
         return "ok", "", reward, days
     return "done", "", reward, days
+
+
+
+def _totals(session):
+    """签到后查累计延保天数、积分、乐豆总数，查不到就返回空串，不影响签到结果。"""
+    if not session.get("cookieval"):
+        return ""
+    import http.cookiejar
+    ua = ("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 "
+          "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36")
+    jar = http.cookiejar.CookieJar()
+    jar.set_cookie(http.cookiejar.Cookie(
+        0, session.get("cookiekey", "cerp-passport"),
+        session.get("cookieval") or "", None, False, ".lenovo.com.cn",
+        True, True, "/", True, True, None, False, None, None, {}))
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(jar))
+
+    def call(url, data=None):
+        req = urllib.request.Request(url, data=data, headers={
+            "User-Agent": ua, "Referer": "https://mclub.lenovo.com.cn/",
+            "Content-Type": "application/x-www-form-urlencoded"})
+        try:
+            with opener.open(req, timeout=20) as resp:
+                return resp.status, resp.read().decode("utf-8", "replace")
+        except Exception:
+            return 0, ""
+
+    parts = []
+    call("https://mclub.lenovo.com.cn/")
+    status, text = call("https://mclub.lenovo.com.cn/signuserinfo")
+    data = _parse_json(text)
+    if isinstance(data, dict) and data.get("serviceAmount") is not None:
+        parts.append(f"累计延保 {data['serviceAmount']} 天")
+    status, text = call("https://mall-club.lenovo.com.cn/coinsdetail")
+    m = re.search(r"积分余额[^0-9]{0,60}?(\d+)", text)
+    if status == 200 and m:
+        parts.append(f"积分共 {m.group(1)}")
+    elif isinstance(data, dict) and data.get("userCoins") is not None:
+        parts.append(f"积分共 {data['userCoins']}")
+    status, text = call(
+        "https://i.lenovo.com.cn/info/uledou.jhtml",
+        b"sts=b044d754-bda2-4f56-9fea-dcf3aecfe782")
+    text = text.strip()
+    if status == 200 and text.isdigit():
+        parts.append(f"乐豆共 {text} 个")
+    elif isinstance(data, dict) and data.get("ledou") is not None:
+        parts.append(f"乐豆共 {data['ledou']} 个")
+    status, text = call(
+        "https://i.lenovo.com.cn/ledouInfo/exprie/list.jhtml"
+        "?sts=b044d754-bda2-4f56-9fea-dcf3aecfe782")
+    exp = _parse_json(text)
+    rows = ((exp.get("data") or {}).get("data") or []) if isinstance(exp, dict) else []
+    rows = [r for r in rows if r.get("ledouNum") and r.get("expireTime")]
+    if rows:
+        rows.sort(key=lambda r: r["expireTime"])
+        first = rows[0]
+        parts.append(f"其中 {first['ledouNum']} 个乐豆将于 {first['expireTime']} 过期")
+    return "，".join(parts)
 
 
 def notify(title, body):
@@ -459,13 +523,15 @@ def main():
             continue
 
         state, err, reward, days = _sign(session, baseinfo, deviceid)
+        totals = _totals(session) if state in ("ok", "done") else ""
+        totals_text = f"；{totals}" if totals else ""
         if state == "ok":
-            print(f"✅ {tag}签到成功：{reward}，连续签到 {days} 天")
-            signed.append(f"{tag}签到成功：{reward}，连续签到 {days} 天")
+            print(f"✅ {tag}签到成功：{reward}，连续签到 {days} 天{totals_text}")
+            signed.append(f"{tag}签到成功：{reward}，连续签到 {days} 天{totals_text}")
         elif state == "done":
             days_text = f"，连续签到 {days} 天" if days else ""
-            print(f"⏭️ {tag}今天已经签到过啦{days_text}")
-            done.append(f"{tag}今天已经签到过啦{days_text}")
+            print(f"⏭️ {tag}今天已经签到过啦{days_text}{totals_text}")
+            done.append(f"{tag}今天已经签到过啦{days_text}{totals_text}")
         else:
             print(f"❌ {tag}签到失败：{err}")
             failed.append(f"{tag}签到失败：{err}")
