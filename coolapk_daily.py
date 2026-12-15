@@ -3,7 +3,7 @@
 # 酷安每日登录
 # 每天自动登录一次酷安，算每日活跃/签到。
 # 仓库地址：https://github.com/goooxyz/qinglong-scripts
-# 依赖：无（只用 Python 自带的标准库）
+# 依赖：bcrypt（青龙依赖管理里装 Python 依赖 bcrypt）
 # 环境变量：
 #   COOLAPK_AUTH（必填）：一整段 cURL 文本，不用自己拼、不用改，原样粘贴
 #     获取方法（手机上操作，约 1 分钟）：
@@ -20,19 +20,94 @@
 # 要注意什么：
 #   复制到的文字里有你的登录信息，只填进自己的青龙，不要发给别人。
 #   登录信息会过期，失效了按上面步骤重新复制一份更新变量。
-# 版本：1.0.2
-# 更新日期：2026-12-14
+# 版本：1.0.3
+# 更新日期：2026-12-15
 
+import base64
+import hashlib
 import json
 import os
 import re
 import shlex
 import sys
+import time
 import urllib.error
 import urllib.request
 
 BASE = "https://api.coolapk.com"
 DROP_HEADERS = {"host", "connection", "accept-encoding", "content-length"}
+
+
+AUTH_BLOB = "TTBUOFQsQ0ElLUMkWDEjQSEsUyEmLDNAUy1DPFYuIy0iMUM5IzBUJFctMykhMUQ1JS1DOSUxMzhQLVMwV00sIyhSMTQsWTFDRFEwQ0RVMSQkUS0jKSMtJDhYLVQkUjEzKSQsM0BVLTQwUi00NSMsM2BXLVMlJC1DNFlNLCQ0WTEzLSQxQ0EhLEMlIjEzKFcwMz0lLiNEVzEjPSYuNDkkLFMwVixTKFktQzhXLFMsWC4jLSYtU2BTTTA0LFEuMzhTLjMhIjFDMFMsI0BVLCQkUCwzJSIsIzBSMEM8UCxELSItI2BQLUQoUy0jLFMsIyUkMFQwVk0tRCxYMTMlJC40NSEwU0RQLFMhIi0kNSMwU2BQLjNgUywjOFEsNCxTLEMwWCxULSEtIyRTLDNBIy00JFZNMUMsUDBEJFgtNC0kLDQkWC1DMFMxRCkjLVM0VixTMFgxIy0mLVMxJS0zJFQxM2BQLSQ4WTBDMFMuI0UhTSwzPFgtRDBRMDNEUS0jOFYuJDklMSQ0UzAzNSMwRDkkMTMkVSxUMFQtRCxYMTNFIyxELFYsIzUhLiQ0V00xNCxVLCM0Vy4zJFUxNCxTLFQ4Vy4jYFYxJDUjLUMwUzFDPFIsM0ElLDMsVDA0OSMuNCkmLEQkVixEMSJNLTMoUiwzLFctU0RQLiQwVTFDJSUwUykjMUMhIy0zISUsI0EjMTMwUS1UNFcxRDElLUQtJS4kNFIsIzhZTTBTYFEwQyRYLSMlIS40LFgsVDRZLUQoWTBDQFYtRCxWLjNEVDBDMFktNDUlLFQ4VS1UJFgwMzRWLDQ4UU0wQy0mLUQ4WS1TMSMsUyUiMUNAUSxULFYuI0RULiMsWDFELFMxI2BQLVM0WS4kOFcwM0RXLVMoWC0jKFExLCM0VixTNFAtRDRWLUQlJC1TJFAwNCxgYA"
+STD_B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+BCRYPT_B64 = "./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+
+def _md5(s):
+    return hashlib.md5(s.encode()).hexdigest()
+
+
+def _b64_raw(s):
+    return base64.b64encode(s.encode()).decode().replace("=", "")
+
+
+def _bcrypt_b64_decode(s):
+    out, bits, nbits = bytearray(), 0, 0
+    for ch in s:
+        bits = (bits << 6) | BCRYPT_B64.index(ch)
+        nbits += 6
+        if nbits >= 8:
+            nbits -= 8
+            out.append((bits >> nbits) & 0xFF)
+    return bytes(out)
+
+
+def _bcrypt_b64_encode(b):
+    out, bits, nbits = [], 0, 0
+    for byte in b:
+        bits = (bits << 8) | byte
+        nbits += 8
+        while nbits >= 6:
+            nbits -= 6
+            out.append(BCRYPT_B64[(bits >> nbits) & 0x3F])
+    if nbits:
+        out.append(BCRYPT_B64[(bits << (6 - nbits)) & 0x3F])
+    return "".join(out)
+
+
+def refresh_token(headers):
+    """抓包里的签名带时间戳，过期就失效；每次运行按当前时间重新生成。"""
+    lower = {k.lower(): k for k in headers}
+    token_key = lower.get("x-app-token")
+    device_key = lower.get("x-app-device")
+    code_key = lower.get("x-app-code")
+    if not token_key or not device_key or not headers[token_key].startswith("v3"):
+        return headers
+    try:
+        import bcrypt
+    except ImportError:
+        raise RuntimeError("缺少依赖 bcrypt，请在青龙依赖管理里安装 Python 依赖 bcrypt")
+    device = headers[device_key]
+    app_code = int(headers[code_key]) if code_key else 2604201
+    ts = int(time.time())
+    last_err = None
+    for offset in range(16):
+        t = ts + offset
+        try:
+            index = ((t + app_code) % 100) * 4 + 0x80
+            segment = base64.b64decode(AUTH_BLOB[index:index + 0x80]).decode("utf-8", "replace")
+            plain = "com.coolapk.market&%s&%s&%d&%d" % (segment, _md5(device), t, app_code)
+            password = _md5(base64.b64encode(plain.encode()).decode())
+            salt_src = _b64_raw("%x/%s" % (t, _md5(plain)))
+            salt22 = salt_src[:21] + STD_B64[(STD_B64.index(salt_src[21]) - 5) % 64]
+            salt = "$2y$04$" + _bcrypt_b64_encode(_bcrypt_b64_decode(salt22))
+            hashed = bcrypt.hashpw(password.encode(), salt.encode()).decode()
+            headers = dict(headers)
+            headers[token_key] = "v3" + _b64_raw("$2y" + hashed[3:])
+            return headers
+        except Exception as e:
+            last_err = e
+    raise RuntimeError("签名生成失败：%s" % last_err)
 
 
 def load_notify():
@@ -108,6 +183,7 @@ def split_accounts(raw):
 
 def run_account(auth, tag):
     headers = auth["headers"] if isinstance(auth, dict) and "headers" in auth else auth
+    headers = refresh_token(headers)
     urls = auth.get("urls", {}) if isinstance(auth, dict) else {}
     status, cfg = http(urls.get("loadConfig", "/v6/account/loadConfig"), headers)
     status2, prof = http(urls.get("profile", "/v6/user/profile"), headers)
@@ -136,7 +212,13 @@ def main():
             print("❌ %sCOOLAPK_AUTH 看不懂：请按脚本头说明复制整段 cURL 原样粘贴" % tag)
             failed += 1
             continue
-        ok, msg = run_account(auth, tag)
+        try:
+            ok, msg = run_account(auth, tag)
+        except RuntimeError as e:
+            print("❌ %s%s" % (tag, e))
+            lines.append("%s%s" % (tag, e))
+            failed += 1
+            continue
         lines.append(msg)
         if not ok:
             failed += 1
