@@ -6,16 +6,19 @@ cron: 30 8 * * *
 """
 # 联想延保每日签到脚本（青龙面板用）
 #
-# 版本：1.0.5
-# 更新日期：2026-12-13
+# 版本：1.0.13
+# 更新日期：2026-12-16
 # 仓库地址：https://github.com/goooxyz/qinglong-scripts
 # 依赖：无，不用安装任何东西，青龙自带 Python3 就能跑。
 #
 # 这个脚本是干嘛的：
 #   每天自动帮你去联想俱乐部签到一次，领延保天数、乐豆和积分，
 #   已经签过的自动跳过。签到页的日常浏览任务（浏览几秒得乐豆）
-#   和会员中心“天天赚乐豆”的浏览任务也会顺带做掉。
-#   签完还会查一下当前累计的延保天数、
+#   和会员中心“天天赚乐豆”的浏览任务也会顺带做掉，
+#   联想乐享AI的每日签到（每天 +10 乐豆，连签还有额外奖励）
+#   也会一起签掉，已经签过的自动跳过；签完还会顺带在乐享AI里
+#   发一句话做每日互动任务，互动得的乐豆也一起算进结果里。
+#   签完还会查一下当前累计的延保券天数、
 #   积分和乐豆总数，一起写进日志和推送里。
 #   只签到和查询，不发帖、不买东西。
 #
@@ -49,14 +52,12 @@ cron: 30 8 * * *
 #     一个账号建一条，两个变量按顺序一一对应
 #     （账号 1 对 baseinfo 1），备注写账号 1 / 账号 2 区分开就行。
 #
-#   LENOVO_NOTIFY_ON_NOOP（可选）
-#     设为 1 时，每天签到全都完成后也推送一条结果；默认不推，
-#     只有下面这些情况才推送。
-#
 #   什么时候会收到推送：
-#     有账号签到失败、账号或密码不对、登录状态失效、
-#     环境变量没配或格式不对、缺少依赖。
-#     平时每天全部签到成功、或全部已经签过时默认不打扰。
+#     每次运行完都会推送全部结果：延保签到、日常浏览任务、
+#     天天赚乐豆、乐享AI签到/互动各自完成了多少、
+#     本次运行获得了什么，以及累计的延保券、积分和乐豆总数。
+#     签到失败、账号或密码不对、登录状态失效、
+#     环境变量没配或格式不对、缺少依赖时也会推送说明。
 #     推送走青龙自带的通知渠道，在青龙里配好通知渠道就能收到。
 #
 # 注意：
@@ -68,6 +69,7 @@ cron: 30 8 * * *
 import base64
 import json
 import os
+import random
 import re
 import sys
 import time
@@ -381,7 +383,8 @@ def _sign(session, baseinfo, deviceid):
     if "已签到" in text or res.get("error_code") == 20813:
         return "done", "", "", res.get("continueCount") or 0
     if status != 200:
-        return "fail", f"签到请求失败（HTTP {status}）", "", 0
+        snippet = (text or "").strip().replace("\n", " ")[:200]
+        return "fail", f"签到请求失败（HTTP {status}）{snippet}", "", 0
     if data.get("status") != 0:
         msg = res.get("error_CN") or data.get("msg") or "签到失败"
         return "fail", urllib.parse.unquote(str(msg)), "", 0
@@ -424,7 +427,7 @@ def _totals(session):
     status, text = call("https://mclub.lenovo.com.cn/signuserinfo")
     data = _parse_json(text)
     if isinstance(data, dict) and data.get("serviceAmount") is not None:
-        parts.append(f"累计延保 {data['serviceAmount']} 天")
+        parts.append(f"{data['serviceAmount']}天延保券")
     status, text = call("https://mall-club.lenovo.com.cn/coinsdetail")
     m = re.search(r"积分余额[^0-9]{0,60}?(\d+)", text)
     if status == 200 and m:
@@ -483,36 +486,112 @@ def _daily_tasks(session, deviceid):
         return _parse_json(text)
 
     sts = "e40e7004-4c8a-4963-8564-31271a8337d8"
-    q = urllib.parse.urlencode({
+    list_q = urllib.parse.urlencode({
         "sts": sts, "source": "11", "status": "0", "orderBy": "1",
         "pageNum": "1", "pageSize": "999", "lenovoId": session["lenovoid"],
         "bu": "2", "continueSignDays": "", "deviceId": deviceid,
         "appType": "31", "Devicetoken": "", "callback": "cb"})
-    data = jsonp(call("https://i.lenovo.com.cn/taskCenter/getAllTask.jhtml?" + q))
-    rows = ((data.get("data") or {}).get("rows") or []) if isinstance(data, dict) else []
-    todo = [r for r in rows
-            if str(r.get("type")) == "9" and str(r.get("finished")) == "0"
-            and r.get("code")]
+    def fetch_rows():
+        data = jsonp(call(
+            "https://i.lenovo.com.cn/taskCenter/getAllTask.jhtml?"
+            + list_q))
+        if isinstance(data, dict):
+            return ((data.get("data") or {}).get("rows") or [])
+        return []
+
+    def todo_rows(rows):
+        return [r for r in rows
+                if str(r.get("type")) == "9"
+                and str(r.get("finished")) == "0"
+                and str((r.get("viewTaskInfo") or {})
+                        .get("viewStatus")) != "2"
+                and r.get("code")]
+
+    todo = todo_rows(fetch_rows())
     done_count = 0
     ledou = 0
-    for r in todo:
-        code = r["code"]
-        wait = int(r.get("taskRequireSecond") or 8) + 1
-        for opt in ("1", "2"):
-            if opt == "2":
-                time.sleep(wait)
+    if todo:
+        print(f"🧩 签到页日常任务：待做 {len(todo)} 个")
+    # 签到页日常任务正常只有个位数。一下冒出几十上百个，
+    # 说明拿到的不是自己账号的任务列表（登录状态多半已失效），
+    # 这时逐个去开始只会白打一堆失败请求，还可能招风控，
+    # 直接跳过这一组，延保签到不受影响。
+    if len(todo) > 20:
+        print(f"⚠️ 日常任务待做个数异常（{len(todo)} 个），"
+              "疑似登录状态失效，本次跳过日常浏览任务（不影响签到）")
+        return 0, 0
+    # 有的任务要浏览多次才算完成（App 里显示 0/3、1/3 这种进度，
+    # 每浏览一次给一次乐豆）。所以一轮做完回查一遍：变已完成的
+    # 计数；还没完成但进度涨了的，下一轮接着做；进度一点没变的
+    # 说明没做成，不再重试，免得白打请求招风控。最多做 5 轮。
+    active = todo
+    for round_no in range(1, 6):
+        if not active:
+            break
+        # 先把这一轮的浏览任务一起开始，再统一等够各自要求的
+        # 时间，最后逐个完成，只等最长的那一个。
+        started = []
+        start_failures = 0
+        for r in active:
             q = urllib.parse.urlencode({
-                "opt": opt, "taskCode": code,
+                "opt": "1", "taskCode": r["code"],
                 "lenovoId": session["lenovoid"], "sts": sts,
                 "Devicetoken": "", "callback": "cb"})
             res = jsonp(call(
-                "https://i.lenovo.com.cn/taskCenter/viewTask/opt.jhtml?" + q))
-            if not (isinstance(res, dict) and res.get("data") is True):
-                break
-        else:
-            done_count += 1
-            ledou += int(r.get("ledouValue") or 0)
-            print(f"🧩 日常任务完成：{r.get('name')}，+{r.get('ledouValue') or 0} 乐豆")
+                "https://i.lenovo.com.cn/taskCenter/viewTask/opt.jhtml?"
+                + q))
+            if isinstance(res, dict) and res.get("data") is True:
+                info = r.get("viewTaskInfo") or {}
+                wait = int(info.get("viewTaskRequireTime")
+                           or r.get("taskRequireSecond") or 8) + 1
+                started.append((time.monotonic() + wait, r))
+            else:
+                start_failures += 1
+                print(f"⚠️ 日常任务开始失败：{r.get('name')}"
+                      "（不影响签到）")
+                # 一个都没开始成、连着失败 3 个，多半是登录状态
+                # 没了，后面的不用再逐个试了。
+                if not started and start_failures >= 3:
+                    print("⚠️ 日常任务连着开始失败，疑似登录状态失效，"
+                          "剩下的本次跳过（不影响签到）")
+                    break
+        # 浏览够时间后调完成接口，才算做完、才发乐豆。
+        for deadline, r in started:
+            remain = deadline - time.monotonic()
+            if remain > 0:
+                time.sleep(remain)
+            fq = urllib.parse.urlencode({
+                "sts": sts, "taskCode": r["code"], "plat": "1",
+                "webSiteId": "10000001", "deviceId": deviceid,
+                "source": "11", "Devicetoken": "",
+                "lenovoId": session["lenovoid"], "callback": "cb"})
+            call("https://i.lenovo.com.cn/growth/finishSignInTask.jhtml?"
+                 + fq)
+        if not started:
+            break
+        # 完成接口的返回不可靠，重新查一遍任务状态确认。
+        # 进度写在任务名里（比如 (1/3) 变 (2/3)），名字变了
+        # 就说明这次浏览算数、乐豆已给。
+        after = {str(r.get("code")): r for r in fetch_rows()}
+        still = []
+        for _, r in started:
+            now = after.get(str(r["code"])) or {}
+            info = now.get("viewTaskInfo") or {}
+            if (str(now.get("finished")) != "0"
+                    or str(info.get("viewStatus")) == "2"):
+                done_count += 1
+                ledou += int(r.get("ledouValue") or 0)
+                print(f"🧩 日常任务完成：{r.get('name')}，"
+                      f"+{r.get('ledouValue') or 0} 乐豆")
+            elif now.get("name") and now.get("name") != r.get("name"):
+                ledou += int(r.get("ledouValue") or 0)
+                print(f"🧩 日常任务进度：{now.get('name')}，"
+                      f"+{r.get('ledouValue') or 0} 乐豆，接着做")
+                still.append(now)
+            else:
+                print(f"⚠️ 日常任务没做成：{r.get('name')}"
+                      "（状态没变，不影响签到）")
+        active = still
     return done_count, ledou
 
 
@@ -587,8 +666,11 @@ def _member_tasks(session):
         try:
             with opener.open(req, timeout=20) as resp:
                 return _parse_json(resp.read().decode("utf-8", "replace"))
-        except Exception:
-            return {}
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", "replace")[:200]
+            return {"_error": f"HTTP {e.code} {body}"}
+        except Exception as e:
+            return {"_error": str(e)}
 
     # 先打开会员中心页面让登录状态生效
     try:
@@ -603,6 +685,7 @@ def _member_tasks(session):
                 f"?lenovoId={session['lenovoid']}&unionId=&clientId=2", hdrs)
     token = (data.get("data") or {}).get("serviceToken")
     if not token:
+        print("⚠️ 天天赚乐豆：没拿到会员中心登录状态，本次跳过（不影响签到）")
         return 0, 0
     headers["serviceToken"] = token
     profile = call(base + "/member-hp-webapi/v1/user/getUserProfileInformation"
@@ -614,6 +697,9 @@ def _member_tasks(session):
     data = call(base + "/member-hp-task-center/v1/task/getUserTaskList",
                 headers)
     rows = data.get("data") or []
+    todo_count = sum(1 for t in rows
+                     if t.get("taskState") == 0 and t.get("type") != 13)
+    print(f"🧩 天天赚乐豆：待做 {todo_count} 个")
     done_count = 0
     ledou = 0
     for task in rows:
@@ -625,8 +711,10 @@ def _member_tasks(session):
         sel = call(base + "/member-hp-task-center/v1/checkin/selectTaskPrize"
                    f"?taskId={task_id}&channelId=1", headers)
         if str(sel.get("code")) != "0":
+            print(f"⚠️ 天天赚乐豆领取失败：{task.get('name')}"
+                  f"（code={sel.get('code')} {sel.get('msg') or sel.get('message') or sel.get('_error') or ''}）")
             continue
-        time.sleep(1)
+        time.sleep(8)  # 浏览停留，太快提交会被判重复提交
         fin = call(base + "/member-hp-task-center/v1/Task/userFinishTask"
                    f"?taskId={task_id}&channelId=1&state=1", headers)
         if str(fin.get("code")) == "0":
@@ -639,8 +727,135 @@ def _member_tasks(session):
             done_count += 1
             ledou += gain
             print(f"🧩 天天赚乐豆完成：{task.get('name')}，+{gain} 乐豆")
-        time.sleep(2)
+        else:
+            print(f"⚠️ 天天赚乐豆完成失败：{task.get('name')}"
+                  f"（code={fin.get('code')} {fin.get('msg') or fin.get('message') or fin.get('_error') or ''}）")
+        time.sleep(random.uniform(5, 8))
     return done_count, ledou
+
+
+def _leai_sign_and_chat(session, tag=""):
+    """联想乐享AI每日签到 + 每日互动，返回 (乐豆合计, 一行结果说明)。
+
+    签到后顺带发一句话做互动任务；已经签过的也照样发一句做互动。
+    乐豆用互动前后的总数差来算，差为 0 就只写已互动。
+    失败返回 (0, 说明)，不影响俱乐部签到。
+    """
+    line_head = f"🎁 {tag}乐享AI签到/互动："
+    if not session.get("cookieval"):
+        return 0, line_head + "本次没成（不影响延保签到）"
+    import http.cookiejar
+    ua = ("Mozilla/5.0 (Linux; Android 13; 2211133C) AppleWebKit/537.36 "
+          "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36")
+    jar = http.cookiejar.CookieJar()
+    jar.set_cookie(http.cookiejar.Cookie(
+        0, session.get("cookiekey", "cerp-passport"),
+        session.get("cookieval") or "", None, False, ".lenovo.com.cn",
+        True, True, "/", True, True, None, False, None, None, {}))
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(jar))
+    sts = "e40e7004-4c8a-4963-8564-31271a8337d8"
+
+    def form(url):
+        req = urllib.request.Request(
+            url, data=urllib.parse.urlencode({"sts": sts}).encode(),
+            headers={"User-Agent": ua, "Referer": "https://leai.lenovo.com.cn/",
+                     "Content-Type": "application/x-www-form-urlencoded"})
+        try:
+            with opener.open(req, timeout=20) as resp:
+                return _parse_json(resp.read().decode("utf-8", "replace"))
+        except Exception:
+            return {}
+
+    def signed_today():
+        data = (form("https://i.lenovo.com.cn/leai/dailysign/sign/status")
+                .get("data") or {})
+        return data.get("signedToday")
+
+    def ledou_num():
+        data = (form("https://i.lenovo.com.cn/leai/dailysign/allLedou")
+                .get("data") or {})
+        return data.get("ledouNum")
+
+    def chat(text):
+        """在乐享AI里发一句话，等回复完。成功返回 True。"""
+        # 乐享AI没有直接的签到按钮接口，签到和互动都是在AI聊天里
+        # 发一句话完成的，所以这里模拟发一句，等它回复完再复查。
+        query = urllib.parse.urlencode(
+            {"device": 2, "riskDeviceId": "", "riskDeviceToken": ""})
+        req = urllib.request.Request(
+            f"https://aigc.lenovo.com.cn/v3/api/user/auth?"
+            f"{int(time.time() * 1000)}&{query}",
+            headers={"User-Agent": ua, "Referer": "https://leai.lenovo.com.cn/"})
+        try:
+            with opener.open(req, timeout=20) as resp:
+                auth = (_parse_json(resp.read().decode("utf-8", "replace"))
+                        .get("data") or {})
+        except Exception as e:
+            print(f"⚠️ 乐享AI没成（不影响延保签到）：登录状态获取失败 {e}")
+            return False
+        if auth.get("guest") or not auth.get("token") or not auth.get("sessionId"):
+            print("⚠️ 乐享AI没成（不影响延保签到）：没有拿到登录状态")
+            return False
+        body = json.dumps(
+            {"input": text, "sessionId": auth["sessionId"],
+             "entrySource": auth.get("entrySource") or "",
+             "timestamp": int(time.time() * 1000)},
+            ensure_ascii=False).encode()
+        req = urllib.request.Request(
+            "https://aigc.lenovo.com.cn/v3/api/chat/qa", data=body,
+            headers={"User-Agent": ua, "Referer": "https://leai.lenovo.com.cn/",
+                     "Accept": "text/event-stream",
+                     "Content-Type": "application/json",
+                     "Authorization": "Bearer " + auth["token"]})
+        try:
+            with opener.open(req, timeout=90) as resp:
+                total = 0
+                while True:
+                    chunk = resp.readline()
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > 500000:
+                        break
+        except Exception as e:
+            print(f"⚠️ 乐享AI没成（不影响延保签到）：{e}")
+            return False
+        return True
+
+    def gain_between(before, after):
+        if isinstance(before, int) and isinstance(after, int) and after > before:
+            return after - before
+        return 0
+
+    before = ledou_num()
+    if signed_today() == 1:
+        sign_text = "今天已签过"
+        print("⏭️ 乐享AI今天已经签到过啦")
+    else:
+        if not chat("签到"):
+            return 0, line_head + "本次没成（不影响延保签到）"
+        time.sleep(2)
+        if signed_today() == 1:
+            sign_text = "签到成功"
+            print("✅ 乐享AI签到成功")
+        else:
+            sign_text = "签到没确认成功，明天会自动重试"
+            print("⚠️ 乐享AI签到没确认成功（不影响延保签到），明天会自动重试")
+    after_sign = ledou_num()
+
+    # 每日互动：签到后顺带发一句任意内容，乐豆差就是互动奖励
+    # （签到奖励也算在 before 到最后的差里，一起报总数）
+    if chat("你好"):
+        time.sleep(2)
+        gain = gain_between(before, ledou_num())
+        gain_text = f"，+{gain} 乐豆" if gain else ""
+        line = f"{line_head}{sign_text}，已互动{gain_text}"
+        return gain, line
+    gain = gain_between(before, after_sign)
+    gain_text = f"，+{gain} 乐豆" if gain else ""
+    line = f"{line_head}{sign_text}，互动没成{gain_text}"
+    return gain, line
 
 
 def notify(title, body):
@@ -681,7 +896,6 @@ def main():
         notify("联想延保签到失败：凭据配置错误", str(e))
         return 1
 
-    notify_on_noop = os.environ.get("LENOVO_NOTIFY_ON_NOOP", "0").strip() == "1"
     multi = len(accounts) > 1
 
     signed = []
@@ -701,66 +915,104 @@ def main():
             continue
         deviceid = info.get("imei", "")
 
-        ticket, err = _login(account, password, info)
-        if not ticket:
-            print(f"❌ {tag}登录失败：{err}")
-            problems.append(f"{tag}登录失败：{err}")
-            failed_count += 1
-            continue
-
-        session, err = _get_session(ticket, baseinfo, deviceid)
+        # 8:30 定时跑时签到接口连续两天 HTTP 500，稍后手动跑就成功：
+        # 5xx 时等一会儿重新登录再签，最多重试 3 次（等 60/120/180 秒）。
+        session = None
+        state, err, reward, days = "fail", "", "", 0
+        for attempt in range(4):
+            ticket, err = _login(account, password, info)
+            if not ticket:
+                print(f"❌ {tag}登录失败：{err}")
+                problems.append(f"{tag}登录失败：{err}")
+                failed_count += 1
+                break
+            session, err = _get_session(ticket, baseinfo, deviceid)
+            if not session:
+                print(f"❌ {tag}获取登录状态失败：{err}")
+                problems.append(f"{tag}获取登录状态失败：{err}")
+                failed_count += 1
+                break
+            state, err, reward, days = _sign(session, baseinfo, deviceid)
+            if state != "fail" or "HTTP 5" not in err or attempt == 3:
+                break
+            wait = 60 * (attempt + 1)
+            print(f"⚠️ {tag}签到接口 5xx（{err}），{wait} 秒后第 {attempt + 1} 次重试")
+            time.sleep(wait)
         if not session:
-            print(f"❌ {tag}获取登录状态失败：{err}")
-            problems.append(f"{tag}获取登录状态失败：{err}")
-            failed_count += 1
             continue
-
-        state, err, reward, days = _sign(session, baseinfo, deviceid)
-        tasks_text = ""
+        gain = {"延保": 0, "乐豆": 0, "积分": 0, "经验": 0}
+        lines = []
+        if state == "ok":
+            reward_text = reward[2:] if (reward or "").startswith("获得") else reward
+            line = f"🎁 {tag}延保签到：签到成功，连续签到 {days} 天；获得{reward_text}"
+            print(line); lines.append(line)
+            for num, unit in re.findall(r"(\d+)\s*(天延保|乐豆|积分|成长值)", reward or ""):
+                key = {"天延保": "延保", "乐豆": "乐豆", "积分": "积分", "成长值": "经验"}[unit]
+                gain[key] += int(num)
+        elif state == "done":
+            days_text = f"，连续签到 {days} 天" if days else ""
+            line = f"🎁 {tag}延保签到：今天已经签到过啦{days_text}"
+            print(line); lines.append(line)
         if state in ("ok", "done"):
             try:
                 task_count, task_ledou = _daily_tasks(session, deviceid)
             except Exception as e:
                 print(f"⚠️ 日常任务出错（不影响签到）：{e}")
                 task_count, task_ledou = 0, 0
+            line = f"🎁 {tag}日常浏览任务：完成 {task_count} 个"
+            if task_ledou:
+                line += f"，+{task_ledou} 乐豆"
+            print(line); lines.append(line)
+            gain["乐豆"] += task_ledou
             try:
                 member_count, member_ledou = _member_tasks(session)
             except Exception as e:
                 print(f"⚠️ 天天赚乐豆出错（不影响签到）：{e}")
                 member_count, member_ledou = 0, 0
-            task_count += member_count
-            task_ledou += member_ledou
-            if task_count:
-                tasks_text = f"；日常任务 {task_count} 个，+{task_ledou} 乐豆"
+            line = f"🎁 {tag}天天赚乐豆任务：完成 {member_count} 个"
+            if member_ledou:
+                line += f"，+{member_ledou} 乐豆"
+            print(line); lines.append(line)
+            gain["乐豆"] += member_ledou
+            try:
+                leai_ledou, leai_line = _leai_sign_and_chat(session, tag)
+            except Exception as e:
+                print(f"⚠️ 乐享AI签到/互动出错（不影响签到）：{e}")
+                leai_ledou = 0
+                leai_line = f"🎁 {tag}乐享AI签到/互动：本次没成（不影响延保签到）"
+            print(leai_line); lines.append(leai_line)
+            gain["乐豆"] += leai_ledou
         totals = _totals(session) if state in ("ok", "done") else ""
-        totals_text = tasks_text + (f"；{totals}" if totals else "")
+        parts = []
+        if gain["延保"]:
+            parts.append(f"+{gain['延保']}天延保")
+        if gain["乐豆"]:
+            parts.append(f"+{gain['乐豆']}乐豆")
+        if gain["积分"]:
+            parts.append(f"+{gain['积分']}积分")
+        if gain["经验"]:
+            parts.append(f"+{gain['经验']}经验")
+        summary = f"📊 {tag}本次运行获得：" + ("；".join(parts) if parts else "无新增奖励")
+        summary += f"\n累计：{totals}" if totals else "\n累计：本次没查到"
         if state == "ok":
-            print(f"✅ {tag}签到成功：{reward}，连续签到 {days} 天{totals_text}")
-            signed.append(f"{tag}签到成功：{reward}，连续签到 {days} 天{totals_text}")
+            print(summary)
+            signed.append("\n".join(lines + [summary]))
         elif state == "done":
-            days_text = f"，连续签到 {days} 天" if days else ""
-            print(f"⏭️ {tag}今天已经签到过啦{days_text}{totals_text}")
-            done.append(f"{tag}今天已经签到过啦{days_text}{totals_text}")
+            print(summary)
+            done.append("\n".join(lines + [summary]))
         else:
             print(f"❌ {tag}签到失败：{err}")
             failed.append(f"{tag}签到失败：{err}")
             failed_count += 1
 
-    if signed or failed or problems:
-        body = ""
-        if signed:
-            body += "签到成功：\n" + "\n".join(signed) + "\n\n"
-        if done:
-            body += "今日已签过：\n" + "\n".join(done) + "\n\n"
-        if failed:
-            body += "签到失败：\n" + "\n".join(failed) + "\n\n"
-        if problems:
-            body += "账号问题：\n" + "\n".join(problems) + "\n\n"
-        body += "请看青龙日志，失败项次日会自动重试。"
+    body_parts = signed + done
+    if failed:
+        body_parts += ["签到失败："] + failed
+    if problems:
+        body_parts += ["账号问题："] + problems
+    if body_parts:
         notify("联想延保签到成功 ✅" if not failed and not problems
-               else "联想延保签到失败 ❌", body.rstrip())
-    elif notify_on_noop:
-        notify("联想延保签到完成", "\n".join(done) if done else "全部账号今日已签过，无需再签。")
+               else "联想延保签到失败 ❌", "\n\n".join(body_parts))
 
     if failed_count == 0:
         print(f"🎉 全部完成：新签 {len(signed)} 个，已签过 {len(done)} 个")
