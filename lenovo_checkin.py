@@ -6,7 +6,7 @@ cron: 30 8 * * *
 """
 # 联想延保每日签到脚本（青龙面板用）
 #
-# 版本：1.0.19
+# 版本：1.0.20
 # 更新日期：2026-12-17
 # 仓库地址：https://github.com/goooxyz/qinglong-scripts
 # 依赖：无，不用安装任何东西，青龙自带 Python3 就能跑。
@@ -546,6 +546,10 @@ def _daily_tasks(session, deviceid):
     # 计数；还没完成但进度涨了的，下一轮接着做；进度一点没变的
     # 说明没做成，不再重试，免得白打请求招风控。最多做 5 轮。
     active = todo
+    # 做不成/开始失败的任务本趟不再重试，免得它一直留在待做列表里
+    # 把循环拖住；每个任务最多尝试 5 次，整体最多 5 轮，双重防死循环。
+    excluded = set()
+    attempts = {}
     for round_no in range(1, 6):
         if not active:
             break
@@ -577,20 +581,29 @@ def _daily_tasks(session, deviceid):
                 call("https://i.lenovo.com.cn/growth/"
                      "finishSignInTask.jhtml?" + fq)
                 started.append((0, r))
+                attempts[str(r["code"])] = attempts.get(str(r["code"]), 0) + 1
                 time.sleep(2)
             else:
                 start_failures += 1
+                excluded.add(str(r["code"]))
                 print(f"⚠️ 日常任务开始失败：{r.get('name')}"
                       f"，接口返回：{raw[:200]}（不影响签到）")
                 if not started and start_failures >= 3:
                     print("⚠️ 日常任务连着开始失败，疑似登录状态失效，"
                           "剩下的本次跳过（不影响签到）")
                     break
+        # 没轮到开始的（上面提前跳出时）本趟也不再碰。
+        started_codes = {str(r["code"]) for _, r in started}
+        for r in active:
+            if str(r["code"]) not in started_codes:
+                excluded.add(str(r["code"]))
         # 完成接口的返回不可靠，重新查一遍任务状态确认。
         # 进度写在任务名里（比如 (1/3) 变 (2/3)），名字变了
         # 就说明这次浏览算数、乐豆已给。
-        after = {str(r.get("code")): r for r in fetch_rows()}
+        after_rows = fetch_rows()
+        after = {str(r.get("code")): r for r in after_rows}
         still = []
+        round_done = 0
         for _, r in started:
             now = after.get(str(r["code"])) or {}
             info = now.get("viewTaskInfo") or {}
@@ -604,15 +617,18 @@ def _daily_tasks(session, deviceid):
             can_more = (bool(prog) and progressed
                         and int(prog.group(1)) < int(prog.group(2)))
             if prog and not progressed:
+                excluded.add(str(r["code"]))
                 print(f"⚠️ 日常任务进度没涨：{now.get('name')}，不再重试")
             elif can_more:
                 ledou += int(r.get("ledouValue") or 0)
+                round_done += 1
                 print(f"🧩 日常任务进度：{now.get('name')}，"
                       f"+{r.get('ledouValue') or 0} 乐豆，接着做")
                 still.append(now)
             elif (str(now.get("finished")) != "0"
                     or str(info.get("viewStatus")) == "2"):
                 done_count += 1
+                round_done += 1
                 ledou += int(r.get("ledouValue") or 0)
                 print(f"🧩 日常任务完成：{r.get('name')}，"
                       f"+{r.get('ledouValue') or 0} 乐豆")
@@ -621,13 +637,34 @@ def _daily_tasks(session, deviceid):
                 # 还没完成且名字变了（进度涨了）才继续下一轮，
                 # 名字没变说明没算数，停做防死循环。
                 ledou += int(r.get("ledouValue") or 0)
+                round_done += 1
                 print(f"🧩 日常任务进度：{now.get('name')}，"
                       f"+{r.get('ledouValue') or 0} 乐豆，接着做")
                 still.append(now)
             else:
+                excluded.add(str(r["code"]))
                 print(f"⚠️ 日常任务没做成：{r.get('name')}"
                       "（状态没变，不影响签到）")
-        active = still
+        # 有的任务要做多次（App 里显示 1/3、2/3），但接口返回的
+        # 任务名里没有进度，做完一轮后服务端会再刷出一对新任务
+        # （新编号、新名字，2026-12-17 两账号日志实测：第一轮
+        # 8 个做完，下一趟又冒出 2 个，做完再冒出 2 个才清零）。
+        # 所以每轮做完把整个待做列表重新扫一遍，新刷出来的
+        # 接着做；本趟做不成的已排除，不会反复重试。
+        def fresh_todo(rows):
+            seen = {str(r.get("code")) for r in still}
+            return [r for r in todo_rows(rows)
+                    if str(r.get("code")) not in excluded
+                    and str(r.get("code")) not in seen
+                    and attempts.get(str(r.get("code")), 0) < 5]
+        fresh = fresh_todo(after_rows)
+        if not still and not fresh and round_done and round_no < 5:
+            # 新任务可能慢几秒才刷出来，等一下再查一次。
+            time.sleep(5)
+            fresh = fresh_todo(fetch_rows())
+        if fresh:
+            print(f"🧩 日常任务又刷出 {len(fresh)} 个，接着做")
+        active = still + fresh
     return done_count, ledou
 
 
