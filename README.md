@@ -67,11 +67,12 @@
 | 脚本 | 用途 | 定时 | 环境变量 | 订阅地址 |
 | --- | --- | --- | --- | --- |
 | [dnshe_renew.py](dnshe_renew.py) | DNSHE 免费域名自动续期 | `0 9 * * *` | `DNSHE_API_AUTH`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/dnshe_renew.py |
+| [dnshe_check.py](dnshe_check.py) | DNSHE 域名批量检索（手动跑，可注册实时打日志） | 手动 | `DNSHE_API_AUTH`（必填） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/dnshe_check.py |
 | [weibo_checkin.py](weibo_checkin.py) | 微博超话批量签到 | `0 8 * * *` | `WEIBO_COOKIE`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/weibo_checkin.py |
 | [lenovo_checkin.py](lenovo_checkin.py) | 联想延保每日签到 | `30 8 * * *` | `LENOVO_AUTH`、`LENOVO_BASEINFO`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/lenovo_checkin.py |
 | [lenovo_ledou_expand.py](lenovo_ledou_expand.py) | 联想乐豆膨胀机（每月一期，投 100 乐豆最低膨胀 5 倍） | `0 9 1 * *` | `LENOVO_AUTH`、`LENOVO_BASEINFO`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/lenovo_ledou_expand.py |
 | [xiaomi_steps.py](xiaomi_steps.py) | 小米运动步数 | `30 6 * * *` | `MI_AUTH`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/xiaomi_steps.py |
-| [bili_daily.py](bili_daily.py) | B站每日任务（观看、分享、投币、签到） | `0 10 * * *` | `BILI_COOKIE`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/bili_daily.py |
+| [bili_daily.py](bili_daily.py) | B站每日任务（观看、分享、投币、签到） | `15 9 * * *` | `BILI_COOKIE`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/bili_daily.py |
 | [tieba_checkin.py](tieba_checkin.py) | 百度贴吧签到（关注的吧全签） | `30 7 * * *` | `TIEBA_BDUSS`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/tieba_checkin.py |
 | [netease_checkin.py](netease_checkin.py) | 网易云音乐签到（手机端、网页端、云贝） | `30 9 * * *` | `MUSIC_COOKIE`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/netease_checkin.py |
 | [coolapk_daily.py](coolapk_daily.py) | 酷安每日登录 | `10 8 * * *` | `COOLAPK_AUTH`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/coolapk_daily.py |
