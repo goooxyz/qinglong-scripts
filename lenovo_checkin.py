@@ -6,8 +6,8 @@ cron: 30 8 * * *
 """
 # 联想延保每日签到脚本（青龙面板用）
 #
-# 版本：1.0.13
-# 更新日期：2026-12-16
+# 版本：1.0.17
+# 更新日期：2026-12-17
 # 仓库地址：https://github.com/goooxyz/qinglong-scripts
 # 依赖：无，不用安装任何东西，青龙自带 Python3 就能跑。
 #
@@ -429,7 +429,7 @@ def _totals(session):
     if isinstance(data, dict) and data.get("serviceAmount") is not None:
         parts.append(f"{data['serviceAmount']}天延保券")
     status, text = call("https://mall-club.lenovo.com.cn/coinsdetail")
-    m = re.search(r"积分余额[^0-9]{0,60}?(\d+)", text)
+    m = re.search(r"积分余额[^0-9-]{0,60}?(-?\d+)", text)
     if status == 200 and m:
         parts.append(f"积分共 {m.group(1)}")
     elif isinstance(data, dict) and data.get("userCoins") is not None:
@@ -500,12 +500,18 @@ def _daily_tasks(session, deviceid):
         return []
 
     def todo_rows(rows):
-        return [r for r in rows
-                if str(r.get("type")) == "9"
-                and str(r.get("finished")) == "0"
-                and str((r.get("viewTaskInfo") or {})
-                        .get("viewStatus")) != "2"
-                and r.get("code")]
+        out = []
+        for r in rows:
+            if str(r.get("type")) != "9" or not r.get("code"):
+                continue
+            prog = re.search(r"\((\d+)/(\d+)\)", r.get("name") or "")
+            if prog and int(prog.group(1)) < int(prog.group(2)):
+                out.append(r)
+            elif (str(r.get("finished")) == "0"
+                    and str((r.get("viewTaskInfo") or {})
+                            .get("viewStatus")) != "2"):
+                out.append(r)
+        return out
 
     todo = todo_rows(fetch_rows())
     done_count = 0
@@ -528,8 +534,10 @@ def _daily_tasks(session, deviceid):
     for round_no in range(1, 6):
         if not active:
             break
-        # 先把这一轮的浏览任务一起开始，再统一等够各自要求的
-        # 时间，最后逐个完成，只等最长的那一个。
+        # 逐个做：开始一个、等够时间、完成它，再做下一个。
+        # 不能把这一轮任务一起开始——服务端只记最后开始的那个，
+        # 先开始的会被后面的顶掉，完成接口调了也不计数
+        # （2026-12-17 日志：6 个开始成功，只有最后开始的完成）。
         started = []
         start_failures = 0
         for r in active:
@@ -537,38 +545,32 @@ def _daily_tasks(session, deviceid):
                 "opt": "1", "taskCode": r["code"],
                 "lenovoId": session["lenovoid"], "sts": sts,
                 "Devicetoken": "", "callback": "cb"})
-            res = jsonp(call(
+            raw = call(
                 "https://i.lenovo.com.cn/taskCenter/viewTask/opt.jhtml?"
-                + q))
+                + q)
+            res = jsonp(raw)
             if isinstance(res, dict) and res.get("data") is True:
                 info = r.get("viewTaskInfo") or {}
                 wait = int(info.get("viewTaskRequireTime")
                            or r.get("taskRequireSecond") or 8) + 1
-                started.append((time.monotonic() + wait, r))
+                time.sleep(wait)
+                fq = urllib.parse.urlencode({
+                    "sts": sts, "taskCode": r["code"], "plat": "1",
+                    "webSiteId": "10000001", "deviceId": deviceid,
+                    "source": "11", "Devicetoken": "",
+                    "lenovoId": session["lenovoid"], "callback": "cb"})
+                call("https://i.lenovo.com.cn/growth/"
+                     "finishSignInTask.jhtml?" + fq)
+                started.append((0, r))
+                time.sleep(2)
             else:
                 start_failures += 1
                 print(f"⚠️ 日常任务开始失败：{r.get('name')}"
-                      "（不影响签到）")
-                # 一个都没开始成、连着失败 3 个，多半是登录状态
-                # 没了，后面的不用再逐个试了。
+                      f"，接口返回：{raw[:200]}（不影响签到）")
                 if not started and start_failures >= 3:
                     print("⚠️ 日常任务连着开始失败，疑似登录状态失效，"
                           "剩下的本次跳过（不影响签到）")
                     break
-        # 浏览够时间后调完成接口，才算做完、才发乐豆。
-        for deadline, r in started:
-            remain = deadline - time.monotonic()
-            if remain > 0:
-                time.sleep(remain)
-            fq = urllib.parse.urlencode({
-                "sts": sts, "taskCode": r["code"], "plat": "1",
-                "webSiteId": "10000001", "deviceId": deviceid,
-                "source": "11", "Devicetoken": "",
-                "lenovoId": session["lenovoid"], "callback": "cb"})
-            call("https://i.lenovo.com.cn/growth/finishSignInTask.jhtml?"
-                 + fq)
-        if not started:
-            break
         # 完成接口的返回不可靠，重新查一遍任务状态确认。
         # 进度写在任务名里（比如 (1/3) 变 (2/3)），名字变了
         # 就说明这次浏览算数、乐豆已给。
@@ -577,13 +579,32 @@ def _daily_tasks(session, deviceid):
         for _, r in started:
             now = after.get(str(r["code"])) or {}
             info = now.get("viewTaskInfo") or {}
-            if (str(now.get("finished")) != "0"
+            # 任务名带 (x/y) 进度且 x<y 的还能再做，
+            # finished 字段这时也可能不是 0，不能只看它。
+            prog = re.search(r"\((\d+)/(\d+)\)", now.get("name") or "")
+            before = re.search(r"\((\d+)/(\d+)\)", r.get("name") or "")
+            # 进度数字没涨说明这次没算数，再做也是白做，跳出防死循环。
+            progressed = (not prog or not before
+                          or int(prog.group(1)) > int(before.group(1)))
+            can_more = (bool(prog) and progressed
+                        and int(prog.group(1)) < int(prog.group(2)))
+            if prog and not progressed:
+                print(f"⚠️ 日常任务进度没涨：{now.get('name')}，不再重试")
+            elif can_more:
+                ledou += int(r.get("ledouValue") or 0)
+                print(f"🧩 日常任务进度：{now.get('name')}，"
+                      f"+{r.get('ledouValue') or 0} 乐豆，接着做")
+                still.append(now)
+            elif (str(now.get("finished")) != "0"
                     or str(info.get("viewStatus")) == "2"):
                 done_count += 1
                 ledou += int(r.get("ledouValue") or 0)
                 print(f"🧩 日常任务完成：{r.get('name')}，"
                       f"+{r.get('ledouValue') or 0} 乐豆")
-            elif now.get("name") and now.get("name") != r.get("name"):
+            elif (str(now.get("finished")) == "0" and now.get("code")
+                    and now.get("name") != r.get("name")):
+                # 还没完成且名字变了（进度涨了）才继续下一轮，
+                # 名字没变说明没算数，停做防死循环。
                 ledou += int(r.get("ledouValue") or 0)
                 print(f"🧩 日常任务进度：{now.get('name')}，"
                       f"+{r.get('ledouValue') or 0} 乐豆，接着做")
