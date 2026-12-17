@@ -10,14 +10,14 @@
 #     （网页端签到需要整串，只填 MUSIC_U 的值只能签手机端和云贝）
 #     获取方法：浏览器登录 music.163.com，按 F12 打开开发者工具，
 #     切到“网络”页刷新一下，点任意一个请求，在请求头里复制 Cookie 整串
-#     多个账号就建多个同名变量，一个账号一条，其他变量只配一次、所有账号共用
+#     多个账号就建多个同名变量，一个账号一条（脚本能自动拆开），其他变量只配一次、所有账号共用
 #   MUSIC_NOTIFY_ON_SUCCESS（可选）：填 1 成功也推送，默认成功不推送
 # 什么时候会收到推送：
 #   Cookie 过期、签到失败时推送一次；每天成功默认不推送。
 # 要注意什么：
 #   Cookie 一般能用很久，失效了重新按上面的方法复制一份更新变量。
-# 版本：1.0.1
-# 更新日期：2026-12-12
+# 版本：1.0.2
+# 更新日期：2026-12-17
 
 import base64
 import json
@@ -246,12 +246,34 @@ def run_account(idx, value):
     return ok, logs
 
 
+def _split_cookie_accounts(values):
+    """青龙同名变量多条用 & 拼接整串 Cookie，按 MUSIC_U= 出现位置拆回多账号。"""
+    out = []
+    for v in values:
+        if v.count("MUSIC_U=") < 2:
+            out.append(v); continue
+        pieces, start = [], 0
+        for m in re.finditer(r"&", v):
+            head, tail = v[start:m.start()], v[m.start()+1:]
+            if "MUSIC_U=" in head:
+                nxt = tail
+                # 新 Cookie 第一个字段在 ; 前，若标志字段在第一个 ; 段内或紧随其后字段，视为拼接点
+                first_seg = nxt.split(";")[0]
+                if "MUSIC_U=" in first_seg or re.match(r"[^&;]+=.*MUSIC_U=", nxt.split("&")[0]):
+                    pieces.append(v[start:m.start()].strip(" &"))
+                    start = m.start() + 1
+        pieces.append(v[start:].strip(" &"))
+        out += [x for x in pieces if x]
+    return out
+
+
 def main():
     values = []
     for line in os.environ.get("MUSIC_COOKIE", "").replace("\r", "\n").split("\n"):
         for token in line.split("|"):
             if token.strip():
                 values.append(token.strip())
+    values = _split_cookie_accounts(values)
     notify_on_success = os.environ.get("MUSIC_NOTIFY_ON_SUCCESS") == "1"
     send = load_notify()
 

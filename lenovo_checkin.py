@@ -6,7 +6,7 @@ cron: 30 8 * * *
 """
 # 联想延保每日签到脚本（青龙面板用）
 #
-# 版本：1.0.17
+# 版本：1.0.19
 # 更新日期：2026-12-17
 # 仓库地址：https://github.com/goooxyz/qinglong-scripts
 # 依赖：无，不用安装任何东西，青龙自带 Python3 就能跑。
@@ -231,6 +231,20 @@ def _split_env(name):
 
 def load_accounts():
     auths = _split_env("LENOVO_AUTH")
+    # 青龙同名变量多条时用 & 拼成一个值：
+    # 手机号1&密码1&手机号2&密码2。按 11 位手机号拆回多账号。
+    if len(auths) == 1 and auths[0].count("&") >= 3:
+        parts = auths[0].split("&")
+        rebuilt = []
+        i = 0
+        while i < len(parts):
+            if re.fullmatch(r"1\d{10}", parts[i].strip()) and i + 1 < len(parts):
+                rebuilt.append(parts[i].strip() + "&" + parts[i + 1])
+                i += 2
+            else:
+                i += 1
+        if len(rebuilt) >= 2:
+            auths = rebuilt
     accounts = []
     passwords = []
     if auths:
@@ -252,11 +266,12 @@ def load_accounts():
     if len(passwords) < len(accounts):
         raise ValueError("密码条数比账号少，"
                          "请按顺序给每个账号都配一条密码")
-    if len(baseinfos) < len(accounts):
-        raise ValueError("LENOVO_BASEINFO 条数比账号少，"
-                         "请按顺序给每个账号都配一条 baseinfo；"
-                         "没有 baseinfo 的账号签不了到，"
+    if not baseinfos:
+        raise ValueError("缺少环境变量 LENOVO_BASEINFO，"
                          "获取办法写在脚本开头的注释里")
+    # baseinfo 是设备信息，一条时多账号共用；多条时按顺序对应。
+    while len(baseinfos) < len(accounts):
+        baseinfos.append(baseinfos[0])
     result = []
     for i, account in enumerate(accounts):
         result.append((account, passwords[i], baseinfos[i]))

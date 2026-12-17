@@ -8,15 +8,15 @@
 #   TIEBA_BDUSS（必填）：百度账号的 BDUSS，填值本身或整串 Cookie 都可以
 #     获取方法：浏览器登录 tieba.baidu.com，按 F12 打开开发者工具，
 #     切到“应用”页 → 左边 Cookie → tieba.baidu.com，找到 BDUSS 那一行复制它的值
-#     多个账号就建多个同名变量，一个账号一条，其他变量只配一次、所有账号共用
+#     多个账号就建多个同名变量，一个账号一条（脚本能自动拆开），其他变量只配一次、所有账号共用
 #   TIEBA_NOTIFY_ON_SUCCESS（可选）：填 1 成功也推送，默认成功不推送
 # 什么时候会收到推送：
 #   BDUSS 过期、有贴吧签不上时推送一次；每天成功默认不推送。
 # 要注意什么：
 #   BDUSS 一般能用很久，失效了重新按上面的方法复制一份更新变量；
 #   关注的贴吧越多跑得越久，脚本会一个个慢慢签，不用管它。
-# 版本：1.0.0
-# 更新日期：2026-12-12
+# 版本：1.0.1
+# 更新日期：2026-12-17
 
 import hashlib
 import json
@@ -141,12 +141,42 @@ def run_account(idx, value):
     return not failed, logs
 
 
+def _split_cookie_accounts(values):
+    """青龙同名变量多条用 & 拼接整串 Cookie，按 BDUSS= 出现位置拆回多账号。"""
+    out = []
+    for v in values:
+        if v.count("BDUSS=") < 2:
+            out.append(v); continue
+        pieces, start = [], 0
+        for m in re.finditer(r"&", v):
+            head, tail = v[start:m.start()], v[m.start()+1:]
+            if "BDUSS=" in head:
+                nxt = tail
+                # 新 Cookie 第一个字段在 ; 前，若标志字段在第一个 ; 段内或紧随其后字段，视为拼接点
+                first_seg = nxt.split(";")[0]
+                if "BDUSS=" in first_seg or re.match(r"[^&;]+=.*BDUSS=", nxt.split("&")[0]):
+                    pieces.append(v[start:m.start()].strip(" &"))
+                    start = m.start() + 1
+        pieces.append(v[start:].strip(" &"))
+        out += [x for x in pieces if x]
+    return out
+
+
 def main():
     values = []
     for line in os.environ.get("TIEBA_BDUSS", "").replace("\r", "\n").split("\n"):
         for token in line.split("|"):
             if token.strip():
                 values.append(token.strip())
+    # 只填 BDUSS 值时多条会被 & 拼接，值本身不含 &，可直接拆；
+    # 整串 Cookie 按 BDUSS= 位置拆
+    expanded = []
+    for v in values:
+        if "BDUSS=" in v:
+            expanded += _split_cookie_accounts([v])
+        else:
+            expanded += [x.strip() for x in v.split("&") if x.strip()]
+    values = expanded
     notify_on_success = os.environ.get("TIEBA_NOTIFY_ON_SUCCESS") == "1"
     send = load_notify()
 

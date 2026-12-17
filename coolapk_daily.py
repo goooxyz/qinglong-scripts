@@ -13,15 +13,15 @@
 #       4. 找到 api.coolapk.com/v6/user/profile 这条，长按它（或点开后点右上角菜单）
 #       5. 选“复制 cURL”（也可能叫导出 cURL），把复制到的整段文字
 #          原样粘贴到青龙环境变量 COOLAPK_AUTH 的值里，保存即可
-#     多个账号就建多个同名变量，一个账号一条
+#     多个账号就建多个同名变量，一个账号一条（脚本能自动拆开）
 #   COOLAPK_NOTIFY_ON_SUCCESS（可选）：填 1 成功也推送，默认成功不推送
 # 什么时候会收到推送：
 #   登录信息过期、登录失败时推送一次；每天成功默认不推送。
 # 要注意什么：
 #   复制到的文字里有你的登录信息，只填进自己的青龙，不要发给别人。
 #   登录信息会过期，失效了按上面步骤重新复制一份更新变量。
-# 版本：1.0.3
-# 更新日期：2026-12-15
+# 版本：1.0.4
+# 更新日期：2026-12-17
 
 import base64
 import hashlib
@@ -175,9 +175,10 @@ def split_accounts(raw):
     raw = raw.strip()
     if not raw:
         return []
-    if raw.startswith("curl"):
-        chunks = re.split(r"(?m)^(?=curl\s)", raw)
-        return [c.strip() for c in chunks if c.strip()]
+    if "curl " in raw:
+        # 多条同名变量会被 & 拼接：curl...&curl...，也要拆开
+        chunks = re.split(r"(?m)(?:^|&)(?=curl\s)", raw)
+        return [c.strip(" &") for c in chunks if c.strip(" &")]
     return [line.strip() for line in raw.splitlines() if line.strip()]
 
 

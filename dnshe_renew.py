@@ -6,8 +6,8 @@ cron: 0 9 * * *
 """
 # DNSHE 免费域名自动续期脚本（青龙面板用）
 #
-# 版本：1.0.5
-# 更新日期：2026-12-11
+# 版本：1.0.6
+# 更新日期：2026-12-17
 # 仓库地址：https://github.com/goooxyz/qinglong-scripts
 # 依赖：无，不用安装任何东西，青龙自带 Python3 就能跑。
 #
@@ -81,12 +81,24 @@ def _parse_one_auth(token, where):
     return key, secret
 
 
+
+def _split_pairs(values):
+    """青龙同名变量多条用 & 拼接：Key1&Secret1&Key2&Secret2，按成对拆回。"""
+    out=[]
+    for v in values:
+        parts=[x.strip() for x in v.split("&")]
+        if len(parts)>=4 and len(parts)%2==0:
+            out += [parts[i]+"&"+parts[i+1] for i in range(0,len(parts),2)]
+        else:
+            out.append(v)
+    return out
+
 def load_auths():
     combined = os.environ.get("DNSHE_API_AUTH", "")
     if combined.strip():
         auths = []
         for line in combined.replace("\r", "\n").split("\n"):
-            for token in line.split("|"):
+            for token in _split_pairs(line.split("|")):
                 token = token.strip()
                 if token:
                     auths.append(_parse_one_auth(token, "DNSHE_API_AUTH"))

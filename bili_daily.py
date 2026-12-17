@@ -9,7 +9,7 @@
 #   BILI_COOKIE（必填）：B站登录 Cookie，整串复制进来
 #     获取方法：浏览器登录 bilibili.com，按 F12 打开开发者工具，
 #     切到“网络”页刷新一下，点任意一个请求，在请求头里复制 Cookie 整串
-#     多个账号就建多个同名变量，一个账号一条，其他变量只配一次、所有账号共用
+#     多个账号就建多个同名变量，一个账号一条（脚本能自动拆开），其他变量只配一次、所有账号共用
 #   BILI_COIN_NUM（可选）：每天投几个币，默认 5，填 0 表示不投币
 #     投币每天最多给 50 经验（5 个币），硬币不够时有多少投多少
 #   BILI_NOTIFY_ON_SUCCESS（可选）：填 1 成功也推送，默认成功不推送
@@ -18,8 +18,8 @@
 # 要注意什么：
 #   Cookie 一般能用很久，失效了重新按上面的方法复制一份更新变量；
 #   投币是真花硬币的，不想投就把 BILI_COIN_NUM 填 0。
-# 版本：1.0.1
-# 更新日期：2026-12-12
+# 版本：1.0.2
+# 更新日期：2026-12-17
 
 import hashlib
 import json
@@ -264,12 +264,34 @@ def run_account(idx, cookie, coin_num):
     return ok, logs
 
 
+def _split_cookie_accounts(values):
+    """青龙同名变量多条用 & 拼接整串 Cookie，按 SESSDATA= 出现位置拆回多账号。"""
+    out = []
+    for v in values:
+        if v.count("SESSDATA=") < 2:
+            out.append(v); continue
+        pieces, start = [], 0
+        for m in re.finditer(r"&", v):
+            head, tail = v[start:m.start()], v[m.start()+1:]
+            if "SESSDATA=" in head:
+                nxt = tail
+                # 新 Cookie 第一个字段在 ; 前，若标志字段在第一个 ; 段内或紧随其后字段，视为拼接点
+                first_seg = nxt.split(";")[0]
+                if "SESSDATA=" in first_seg or re.match(r"[^&;]+=.*SESSDATA=", nxt.split("&")[0]):
+                    pieces.append(v[start:m.start()].strip(" &"))
+                    start = m.start() + 1
+        pieces.append(v[start:].strip(" &"))
+        out += [x for x in pieces if x]
+    return out
+
+
 def main():
     cookies = []
     for line in os.environ.get("BILI_COOKIE", "").replace("\r", "\n").split("\n"):
         for token in line.split("|"):
             if token.strip():
                 cookies.append(token.strip())
+    cookies = _split_cookie_accounts(cookies)
     try:
         coin_num = int(os.environ.get("BILI_COIN_NUM", "5"))
     except ValueError:

@@ -1,8 +1,8 @@
 # new Env('联想乐豆膨胀机')
 # cron: 0 9 1 * *
 # 仓库：https://github.com/goooxyz/qinglong-scripts
-# 版本：1.0.0
-# 更新日期：2026-12-13
+# 版本：1.0.1
+# 更新日期：2026-12-17
 #
 # 脚本用途：自动参加联想乐豆膨胀机活动。活动通常每月一期、每期每人限
 #           参与 1 次，投入 100 乐豆，最低膨胀 5 倍（500 乐豆）、最高
@@ -181,6 +181,16 @@ def _split_env(name):
 
 def load_accounts():
     auths = _split_env("LENOVO_AUTH")
+    # 青龙同名变量多条用 & 拼接：手机号1&密码1&手机号2&密码2，按手机号拆
+    if len(auths) == 1 and auths[0].count("&") >= 3:
+        parts = auths[0].split("&"); rebuilt = []; i = 0
+        while i < len(parts):
+            if re.fullmatch(r"1\d{10}", parts[i].strip()) and i + 1 < len(parts):
+                rebuilt.append(parts[i].strip() + "&" + parts[i + 1]); i += 2
+            else:
+                i += 1
+        if len(rebuilt) >= 2:
+            auths = rebuilt
     accounts = []
     passwords = []
     if auths:
@@ -202,11 +212,10 @@ def load_accounts():
     if len(passwords) < len(accounts):
         raise ValueError("密码条数比账号少，"
                          "请按顺序给每个账号都配一条密码")
-    if len(baseinfos) < len(accounts):
-        raise ValueError("LENOVO_BASEINFO 条数比账号少，"
-                         "请按顺序给每个账号都配一条 baseinfo；"
-                         "没有 baseinfo 的账号签不了到，"
-                         "获取办法写在脚本开头的注释里")
+    if not baseinfos:
+        raise ValueError("缺少环境变量 LENOVO_BASEINFO，获取办法见脚本头注释")
+    while len(baseinfos) < len(accounts):  # 一条时多账号共用
+        baseinfos.append(baseinfos[0])
     result = []
     for i, account in enumerate(accounts):
         result.append((account, passwords[i], baseinfos[i]))

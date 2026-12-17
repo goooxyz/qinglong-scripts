@@ -19,8 +19,8 @@
 #   上传的步数是随机生成的，小米运动 App 里显示的就是这个数；
 #   小米运动的密码改了，要同步改这里的变量；
 #   如果小米运动改了登录方式导致脚本跑不通，会推送提醒。
-# 版本：1.0.2
-# 更新日期：2026-12-14
+# 版本：1.0.3
+# 更新日期：2026-12-17
 
 import hashlib
 import json
@@ -243,7 +243,18 @@ def _split_multi(value):
 
 def _load_accounts():
     accounts = []
-    for raw in _split_multi(os.environ.get("MI_AUTH", "")):
+    auths = _split_multi(os.environ.get("MI_AUTH", ""))
+    # 青龙同名变量多条用 & 拼接：手机号1&密码1&手机号2&密码2，按手机号拆
+    if len(auths) == 1 and auths[0].count("&") >= 3:
+        parts = auths[0].split("&"); rebuilt = []; i = 0
+        while i < len(parts):
+            if re.fullmatch(r"1\d{10}", parts[i].strip()) and i + 1 < len(parts):
+                rebuilt.append(parts[i].strip() + "&" + parts[i + 1]); i += 2
+            else:
+                i += 1
+        if len(rebuilt) >= 2:
+            auths = rebuilt
+    for raw in auths:
         if "&" in raw:
             phone, password = raw.split("&", 1)
         elif ";" in raw:

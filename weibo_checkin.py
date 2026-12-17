@@ -6,8 +6,8 @@ cron: 0 8 * * *
 """
 # 微博超话批量签到脚本（青龙面板用）
 #
-# 版本：1.0.3
-# 更新日期：2026-12-11
+# 版本：1.0.4
+# 更新日期：2026-12-17
 # 仓库地址：https://github.com/goooxyz/qinglong-scripts
 # 依赖：无，不用安装任何东西，青龙自带 Python3 就能跑。
 #
@@ -53,6 +53,7 @@ cron: 0 8 * * *
 
 import json
 import os
+import re
 import random
 import sys
 import time
@@ -102,6 +103,27 @@ def _get(url, cookie, timeout=20):
         return 0, {}
 
 
+def _split_cookie_accounts(values):
+    """青龙同名变量多条用 & 拼接整串 Cookie，按 SUB= 出现位置拆回多账号。"""
+    out = []
+    for v in values:
+        if v.count("SUB=") < 2:
+            out.append(v); continue
+        pieces, start = [], 0
+        for m in re.finditer(r"&", v):
+            head, tail = v[start:m.start()], v[m.start()+1:]
+            if "SUB=" in head:
+                nxt = tail
+                # 新 Cookie 第一个字段在 ; 前，若标志字段在第一个 ; 段内或紧随其后字段，视为拼接点
+                first_seg = nxt.split(";")[0]
+                if "SUB=" in first_seg or re.match(r"[^&;]+=.*SUB=", nxt.split("&")[0]):
+                    pieces.append(v[start:m.start()].strip(" &"))
+                    start = m.start() + 1
+        pieces.append(v[start:].strip(" &"))
+        out += [x for x in pieces if x]
+    return out
+
+
 def load_cookies():
     raw = os.environ.get("WEIBO_COOKIE", "")
     if not raw.strip():
@@ -112,6 +134,7 @@ def load_cookies():
             token = token.strip()
             if token:
                 cookies.append(token)
+    cookies = _split_cookie_accounts(cookies)
     if not cookies:
         raise ValueError("WEIBO_COOKIE 为空，请在青龙环境变量里配置")
     for c in cookies:
