@@ -6,8 +6,8 @@ cron: 0 8 * * *
 """
 # 微博超话批量签到脚本（青龙面板用）
 #
-# 版本：1.0.4
-# 更新日期：2026-12-17
+# 版本：1.0.5
+# 更新日期：2026-12-18
 # 仓库地址：https://github.com/goooxyz/qinglong-scripts
 # 依赖：无，不用安装任何东西，青龙自带 Python3 就能跑。
 #
@@ -19,42 +19,34 @@ cron: 0 8 * * *
 #   定时任务：新建任务，名称 微博超话签到，命令 task weibo_checkin.py，
 #   定时规则 0 8 * * *（每天 08:00 跑一次）。
 #
-#   环境变量（共 2 个，1 个必填、1 个可选）：
+#   环境变量：
 #
-#   WEIBO_COOKIE（必填）
-#     填什么：登录微博后浏览器里的 Cookie，完整一串
-#     在哪找：电脑浏览器打开 weibo.com 登录你的微博账号，
-#     按 F12 打开开发者工具 → 应用（Application）→ Cookie → weibo.com，
-#     把 SUB、SUBP、SCF、ALF、WBPSESS、XSRF-TOKEN 这些项拼成一串，
-#     格式是：名字=值; 名字=值; 名字=值……
-#     青龙里填：直接把整串粘贴进变量值，不用加引号。
+#   WEIBO_GSID（必填）
+#     填什么：微博 App 抓包请求里带 gsid 的整条链接，原样复制粘贴
+#     在哪找：手机抓包工具打开，打开微博 App 随便刷一下，
+#     搜 gsid，复制带 gsid 的整条请求链接，整段粘贴进变量值。
+#     gsid 能用半年以上，比网页 Cookie 长命。
 #
 #   多账号：
-#     不用在变量名后加序号。青龙面板 → 环境变量 → 新建变量，
-#     名称都填 WEIBO_COOKIE，一个账号建一条，值各填一组 Cookie，
-#     备注写账号 1 / 账号 2 区分开就行。
-#     其他变量只建一条，所有账号共用。
+#     青龙面板 → 环境变量 → 新建变量，名称都填 WEIBO_GSID，
+#     一个账号建一条。其他变量只建一条，所有账号共用。
 #
 #   WEIBO_NOTIFY_ON_NOOP（可选）
-#     设为 1 时，每天签到全都完成后也推送一条结果；默认不推，
-#     只有下面这些情况才推送。
+#     设为 1 时，每天全部已签过也推送一条；默认不推。
 #
 #   什么时候会收到推送：
-#     有超话签到失败、Cookie 失效、拉不到超话列表、凭据没配或格式不对、
-#     缺少依赖。平时每天全部签到成功、或全部已经签过时默认不打扰。
-#     推送走青龙自带的通知渠道，在青龙里配好通知渠道就能收到。
+#     有超话签到失败、gsid 失效、拉不到超话列表、凭据没配或格式不对。
+#     平时全部成功默认不打扰。
 #
 # 注意：
-# - Cookie 只填在青龙环境变量里，绝不要写进脚本里，也不要发给别人。
-# - 微博的 Cookie 大约 7 天就会失效，失效后脚本会推送提醒你，
-#   到时按上面的方法重新登录、复制一份新的 Cookie，
-#   把青龙里旧的那条 WEIBO_COOKIE 换掉就行。
-# - 每天跑一次就够了，签到之间脚本会自动停 5 到 10 秒，别一天跑好几次。
+# - gsid 只填在青龙环境变量里，绝不要写进脚本，也不要发给别人。
+# - 每天跑一次就够，签到之间脚本会自动停 5 到 10 秒。
 
+import gzip
 import json
 import os
-import re
 import random
+import re
 import sys
 import time
 import urllib.error
@@ -66,252 +58,206 @@ try:
 except ImportError:
     ql_send = None
 
-REQUIRED_MODULES = []
+API = "https://api.weibo.cn"
+APP_UA = "Xiaomi-Xiaomi 15__weibo__16.11.2__android__android17"
 
-BASE = "https://m.weibo.cn"
-MOBILE_UA = (
-    "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) "
-    "AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"
-)
-
-LIST_IDS = ["100803_-_followsuper", "100803_-_page_my_follow_super"]
+# 从抓包链接里保留的公共参数，其余用默认值补
+KEEP = ["gsid", "s", "from", "c", "wm", "aid", "ua", "android_id",
+        "wb_version", "v_f", "v_p", "lang", "dlang", "sflag", "ft",
+        "preinstall_wm", "oldwm", "oem_os", "launchid", "skin"]
 
 
-def _headers(cookie):
-    return {
-        "User-Agent": MOBILE_UA,
-        "Referer": "https://m.weibo.cn/",
-        "Accept": "application/json, text/plain, */*",
-        "X-Requested-With": "XMLHttpRequest",
-        "MWeibo-Pwa": "1",
-        "Cookie": cookie,
-    }
+def parse_account(raw):
+    """整条链接或纯 gsid 值，解析成公共参数 dict。"""
+    raw = raw.strip()
+    params = {}
+    if "gsid=" in raw:
+        qs = urllib.parse.parse_qs(urllib.parse.urlparse(raw).query)
+        for k in KEEP:
+            if k in qs:
+                params[k] = qs[k][0]
+    elif re.fullmatch(r"[A-Za-z0-9_\-]{20,}", raw):
+        params["gsid"] = raw
+    if not params.get("gsid"):
+        raise ValueError("WEIBO_GSID 格式不对，请粘贴带 gsid 的整条抓包链接")
+    params.setdefault("c", "android")
+    params.setdefault("from", "10GB295010")
+    params.setdefault("wm", "20005_0002")
+    params.setdefault("ua", APP_UA)
+    params.setdefault("lang", "zh_CN")
+    params.setdefault("dlang", "zh-CN")
+    return params
 
 
-def _get(url, cookie, timeout=20):
-    req = urllib.request.Request(url, headers=_headers(cookie))
+def load_accounts():
+    raw = os.environ.get("WEIBO_GSID", "")
+    if not raw.strip():
+        raise ValueError("缺少环境变量 WEIBO_GSID，请在青龙环境变量里配置")
+    # 多账号：青龙同名变量用 & 拼接整条链接，按 https:// 出现位置拆
+    parts = re.split(r"&(?=https?://)", raw)
+    accounts = []
+    for part in parts:
+        for token in part.replace("\r", "\n").split("\n"):
+            token = token.strip()
+            if token:
+                accounts.append(parse_account(token))
+    if not accounts:
+        raise ValueError("WEIBO_GSID 为空，请在青龙环境变量里配置")
+    return accounts
+
+
+def _get(path, params, extra=None, timeout=20):
+    q = dict(params)
+    if extra:
+        q.update(extra)
+    q["ul_ctime"] = str(int(time.time() * 1000))
+    url = API + path + "?" + urllib.parse.urlencode(q)
+    req = urllib.request.Request(url, headers={"User-Agent": APP_UA})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.status, json.loads(resp.read().decode("utf-8", "replace"))
+            raw = resp.read()
+            if resp.headers.get("Content-Encoding") == "gzip":
+                raw = gzip.decompress(raw)
+            return resp.status, json.loads(raw.decode("utf-8", "replace"))
     except urllib.error.HTTPError as e:
-        try:
-            body = e.read().decode("utf-8", "replace")
-            return e.code, json.loads(body)
-        except Exception:
-            return e.code, {}
+        return e.code, {}
     except Exception:
         return 0, {}
 
 
-def _split_cookie_accounts(values):
-    """青龙同名变量多条用 & 拼接整串 Cookie，按 SUB= 出现位置拆回多账号。"""
-    out = []
-    for v in values:
-        if v.count("SUB=") < 2:
-            out.append(v); continue
-        pieces, start = [], 0
-        for m in re.finditer(r"&", v):
-            head, tail = v[start:m.start()], v[m.start()+1:]
-            if "SUB=" in head:
-                nxt = tail
-                # 新 Cookie 第一个字段在 ; 前，若标志字段在第一个 ; 段内或紧随其后字段，视为拼接点
-                first_seg = nxt.split(";")[0]
-                if "SUB=" in first_seg or re.match(r"[^&;]+=.*SUB=", nxt.split("&")[0]):
-                    pieces.append(v[start:m.start()].strip(" &"))
-                    start = m.start() + 1
-        pieces.append(v[start:].strip(" &"))
-        out += [x for x in pieces if x]
+def _post(path, params, timeout=20):
+    q = dict(params)
+    q["ul_ctime"] = str(int(time.time() * 1000))
+    url = API + path + "?" + urllib.parse.urlencode(q)
+    req = urllib.request.Request(url, data=b"", method="POST",
+                                 headers={"User-Agent": APP_UA})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read()
+            if resp.headers.get("Content-Encoding") == "gzip":
+                raw = gzip.decompress(raw)
+            return resp.status, json.loads(raw.decode("utf-8", "replace")) or {}
+    except urllib.error.HTTPError as e:
+        return e.code, {}
+    except Exception:
+        return 0, {}
+
+
+def parse_topics(result):
+    """从 /2/profile/me 返回里挑待签超话（daiqian 角标），推荐的不签。"""
+    topics = []
+    for item in result.get("items") or []:
+        for sub in item.get("items") or []:
+            badge = ((sub.get("bottomRightBadge") or {}).get("iconUrl") or "")
+            if "daiqian.png" not in badge:
+                continue
+            m = re.search(r"100808[0-9a-f]{32}",
+                          json.dumps(sub.get("click") or {}, ensure_ascii=False))
+            title = sub.get("title")
+            name = title.get("content") if isinstance(title, dict) else title
+            if m and name:
+                topics.append({"name": name, "page_id": m.group(0)})
+    seen, out = set(), []
+    for t in topics:
+        if t["page_id"] not in seen:
+            seen.add(t["page_id"])
+            out.append(t)
     return out
 
 
-def load_cookies():
-    raw = os.environ.get("WEIBO_COOKIE", "")
-    if not raw.strip():
-        raise ValueError("缺少环境变量 WEIBO_COOKIE，请在青龙环境变量里配置")
-    cookies = []
-    for line in raw.replace("\r", "\n").split("\n"):
-        for token in line.split("|"):
-            token = token.strip()
-            if token:
-                cookies.append(token)
-    cookies = _split_cookie_accounts(cookies)
-    if not cookies:
-        raise ValueError("WEIBO_COOKIE 为空，请在青龙环境变量里配置")
-    for c in cookies:
-        if "SUB=" not in c:
-            raise ValueError("WEIBO_COOKIE 格式不对，应为登录微博后浏览器里的完整 Cookie")
-    return cookies
-
-
-def fetch_login(cookie):
-    status, result = _get(BASE + "/api/config", cookie)
+def fetch_topics(params):
+    status, result = _post("/2/profile/me", params)
     if status != 200:
-        return False, ""
-    data = result.get("data") or {}
-    return bool(data.get("login")), data.get("st") or ""
+        return []
+    return parse_topics(result)
 
 
-def fetch_topics(cookie):
-    for container_id in LIST_IDS:
-        topics = []
-        since_id = ""
-        for _ in range(10):
-            url = BASE + "/api/container/getIndex?containerid=" + container_id
-            if since_id:
-                url += "&since_id=" + urllib.parse.quote(since_id)
-            status, result = _get(url, cookie)
-            if status != 200 or result.get("ok") != 1:
-                break
-            data = result.get("data") or {}
-            for card in data.get("cards") or []:
-                group = card.get("card_group") or [card]
-                for item in group:
-                    if str(item.get("card_type")) != "8" or not item.get("buttons"):
-                        continue
-                    name = item.get("title_sub") or ""
-                    if not name:
-                        continue
-                    button = item["buttons"][0]
-                    btn_name = button.get("name") or ""
-                    btn_scheme = button.get("scheme") or ""
-                    done = btn_name in ("已签", "已签到") or not btn_scheme
-                    topics.append({
-                        "name": name,
-                        "scheme": btn_scheme if not done else "",
-                        "done": done,
-                    })
-            since_id = (data.get("cardlistInfo") or {}).get("since_id") or ""
-            if not since_id:
-                break
-            time.sleep(random.uniform(5, 10))
-        if topics:
-            return topics
-    return []
-
-
-def sign_one(cookie, scheme, st):
-    url = scheme if scheme.startswith("http") else BASE + scheme
-    sep = "&" if "?" in url else "?"
-    url = url + sep + "st=" + urllib.parse.quote(st)
-    status, result = _get(url, cookie)
+def sign_one(params, page_id):
+    request_url = (
+        "http://i.chaohua.weibo.com/mobile/shproxy/active_fcheckin"
+        f"?container_id={page_id}&pageid={page_id}"
+        "&scene_id=bottom_mine_checkin&scheme_type=1"
+    )
+    status, result = _get("/2/page/button", params,
+                          {"request_url": request_url})
     if status != 200:
         return False, f"请求失败（HTTP {status}）"
-    if result.get("errno") == "100015" or "验签" in str(result) or "验证" in str(result):
-        return None, "需要重新确认登录状态"
+    if not result:
+        # 已签过的超话重放返回 null；新签是否也返回 null 待实测，
+        # 实测确认前按未确认处理，避免虚报成功。
+        return None, "返回为空，未确认是否签上"
     msg = result.get("msg") or ""
-    ok = result.get("ok") == 1 or "成功" in msg or "已签到" in msg
-    return ok, msg or ("签到成功" if ok else "签到失败，请看青龙日志")
+    if result.get("result") == 1 or "已签" in msg or "成功" in msg:
+        return True, msg or "签到成功"
+    if result.get("errno") or result.get("errmsg"):
+        return False, result.get("errmsg") or "签到失败"
+    return False, msg or "签到失败"
 
 
 def notify(title, body):
     if ql_send is None:
-        print("ℹ️ 未找到 notify.py，跳过推送；请确认青龙里已配好通知渠道")
-        return False
+        print("ℹ️ 未找到 notify.py，跳过推送")
+        return
     try:
         ql_send(title, body)
         print(f"📣 推送成功：{title}")
-        return True
     except Exception as e:
         print(f"⚠️ 推送失败：{e}")
-        return False
-
-
-def check_dependencies():
-    missing = []
-    for mod in REQUIRED_MODULES:
-        try:
-            __import__(mod)
-        except ImportError:
-            missing.append(mod)
-    if not missing:
-        return True
-    msg = f"缺少依赖：{', '.join(missing)}，请在青龙「依赖管理」里安装后再运行本脚本"
-    print(f"❌ {msg}")
-    notify("微博超话签到失败：缺少依赖", msg)
-    return False
 
 
 def main():
-    if not check_dependencies():
-        return 1
     try:
-        cookies = load_cookies()
+        accounts = load_accounts()
     except ValueError as e:
         print(f"❌ {e}")
-        notify("微博超话签到失败：凭据配置错误",
-               f"{e}\n请检查青龙环境变量 WEIBO_COOKIE，填登录微博后浏览器里的完整 Cookie")
+        notify("微博超话签到失败：凭据配置错误", str(e))
         return 1
 
     notify_on_noop = os.environ.get("WEIBO_NOTIFY_ON_NOOP", "0").strip() == "1"
-    multi = len(cookies) > 1
-
-    done_list = []
-    signed_list = []
-    failed_list = []
-    problems = []
+    multi = len(accounts) > 1
+    signed, failed_list, problems = [], [], []
     failed = 0
 
-    for idx, cookie in enumerate(cookies, 1):
+    for idx, params in enumerate(accounts, 1):
         tag = f"账号{idx} " if multi else ""
         print(f"── {tag}开始签到 ──")
-
-        login, st = fetch_login(cookie)
-        if not login:
-            print(f"❌ {tag}Cookie 已失效，请重新登录微博、复制新的 Cookie 更新青龙变量 WEIBO_COOKIE")
-            problems.append(f"{tag}Cookie 已失效，请重新登录微博、复制新的 Cookie，"
-                            "更新青龙环境变量 WEIBO_COOKIE 后再跑一次")
-            failed += 1
-            continue
-
-        topics = fetch_topics(cookie)
+        topics = fetch_topics(params)
         if not topics:
-            print(f"❌ {tag}拉不到超话列表，可能是网络问题，请看青龙日志，次日会自动重试")
-            problems.append(f"{tag}拉不到超话列表，可能是网络问题，请看青龙日志")
+            print(f"❌ {tag}拉不到超话列表，gsid 可能失效")
+            problems.append(f"{tag}拉不到超话列表，gsid 可能失效，请重新抓一份更新 WEIBO_GSID")
             failed += 1
             continue
-
         print(f"🔍 {tag}共关注 {len(topics)} 个超话")
         for i, topic in enumerate(topics):
-            name = topic["name"]
-            if topic["done"]:
-                print(f"⏭️ {tag}{name}：今日已签到，跳过")
-                done_list.append(f"{tag}{name}")
-                continue
-            ok, msg = sign_one(cookie, topic["scheme"], st)
+            ok, msg = sign_one(params, topic["page_id"])
             if ok is None:
-                login, st = fetch_login(cookie)
-                if login:
-                    ok, msg = sign_one(cookie, topic["scheme"], st)
-            if ok:
-                print(f"✅ {tag}{name}：签到成功")
-                signed_list.append(f"{tag}{name}")
-            else:
-                print(f"❌ {tag}{name}：签到失败（{msg}）")
+                print(f"⚠️ {tag}{topic['name']}：{msg}")
                 failed += 1
-                failed_list.append(f"{tag}{name}（{msg}）")
+                failed_list.append(f"{tag}{topic['name']}（{msg}）")
+            elif ok:
+                print(f"✅ {tag}{topic['name']}：{msg}")
+                signed.append(f"{tag}{topic['name']}")
+            else:
+                print(f"❌ {tag}{topic['name']}：签到失败（{msg}）")
+                failed += 1
+                failed_list.append(f"{tag}{topic['name']}（{msg}）")
             if i < len(topics) - 1:
                 time.sleep(random.uniform(5, 10))
 
-    if signed_list or failed_list or problems:
+    if failed_list or problems:
         body = ""
-        if signed_list:
-            body += f"签到成功（{len(signed_list)} 个）：\n" + "\n".join(signed_list) + "\n\n"
-        if done_list:
-            body += f"今日已签过（{len(done_list)} 个），跳过。\n\n"
+        if signed:
+            body += f"签到成功（{len(signed)} 个）\n\n"
         if failed_list:
             body += "签到失败：\n" + "\n".join(failed_list) + "\n\n"
         if problems:
-            body += "账号问题：\n" + "\n".join(problems) + "\n\n"
-        body += "请看青龙日志，失败项次日会自动重试。"
-        notify("微博超话签到成功 ✅" if not failed_list and not problems else "微博超话签到失败 ❌",
-               body.rstrip())
+            body += "账号问题：\n" + "\n".join(problems)
+        notify("微博超话签到失败 ❌", body.rstrip())
     elif notify_on_noop:
-        notify("微博超话签到完成", f"全部 {len(done_list)} 个超话今日已签过，无需再签。")
+        notify("微博超话签到完成", f"全部 {len(signed)} 个超话签到完成。")
 
-    if failed == 0:
-        print(f"🎉 全部签到完成：新签 {len(signed_list)} 个，已签过 {len(done_list)} 个")
-    else:
-        print(f"⚠️ 有 {failed} 个失败，请看上面日志")
+    print(f"🎉 完成：成功 {len(signed)} 个，失败 {failed} 个" if not failed
+          else f"⚠️ 有 {failed} 个失败")
     return 1 if failed else 0
 
 
