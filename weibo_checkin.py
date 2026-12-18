@@ -6,7 +6,7 @@ cron: 0 8 * * *
 """
 # 微博超话批量签到脚本（青龙面板用）
 #
-# 版本：1.0.6
+# 版本：1.0.7
 # 更新日期：2026-12-18
 # 仓库地址：https://github.com/goooxyz/qinglong-scripts
 # 依赖：无，不用安装任何东西，青龙自带 Python3 就能跑。
@@ -143,46 +143,42 @@ def _post(path, params, timeout=20):
         return 0, {}
 
 
-def parse_topics(result):
-    """从 /2/profile/me 返回里挑待签超话（daiqian 角标），推荐的不签。"""
+def fetch_topics(params):
+    """取我关注的超话清单（全部，含已签），返回 (状态, 清单)。
+    状态 ok=清单拿到，fail=gsid 失效或接口异常。"""
     topics = []
-    for item in result.get("items") or []:
-        for sub in item.get("items") or []:
-            badge = ((sub.get("bottomRightBadge") or {}).get("iconUrl") or "")
-            if "daiqian.png" not in badge:
-                continue
-            m = re.search(r"100808[0-9a-f]{32}",
-                          json.dumps(sub.get("click") or {}, ensure_ascii=False))
-            title = sub.get("title")
-            name = title.get("content") if isinstance(title, dict) else title
-            if m and name:
-                topics.append({"name": name, "page_id": m.group(0)})
+    since_id = ""
+    for _ in range(10):
+        extra = {"containerid": "100803_-_followsuper"}
+        if since_id:
+            extra["since_id"] = since_id
+        status, result = _get("/2/page", params, extra)
+        if status != 200 or not result:
+            return "fail", []
+        for card in result.get("cards") or []:
+            for item in card.get("card_group") or [card]:
+                if str(item.get("card_type")) != "8":
+                    continue
+                m = re.search(r"containerid=(100808[0-9a-f]{32})",
+                              item.get("scheme") or "")
+                name = item.get("title_sub") or ""
+                if m and name:
+                    btn = (item.get("buttons") or [{}])[0]
+                    done = (btn.get("name") or "") in ("已签", "已签到")
+                    topics.append({"name": name, "page_id": m.group(1),
+                                   "done": done})
+        since_id = (result.get("cardlistInfo") or {}).get("since_id") or ""
+        if not since_id:
+            break
+        time.sleep(random.uniform(2, 4))
     seen, out = set(), []
     for t in topics:
         if t["page_id"] not in seen:
             seen.add(t["page_id"])
             out.append(t)
-    return out
-
-
-def fetch_topics(params):
-    """返回 (状态, 待签列表)。状态 ok=登录正常，fail=gsid 失效或接口异常。
-    待签为空不等于签完：先确认登录态和超话区都在，再判空。"""
-    status, result = _post("/2/profile/me", params)
-    if status != 200 or not result:
+    if not out:
         return "fail", []
-    mine = result.get("mineinfo") or {}
-    if not mine.get("uid"):
-        return "fail", []
-    has_chaohua = any(
-        re.search(r"100808[0-9a-f]{32}",
-                  json.dumps(sub.get("click") or {}, ensure_ascii=False))
-        for item in result.get("items") or []
-        for sub in item.get("items") or []
-    )
-    if not has_chaohua:
-        return "fail", []
-    return "ok", parse_topics(result)
+    return "ok", out
 
 
 def sign_one(params, page_id):
@@ -240,11 +236,11 @@ def main():
             problems.append(f"{tag}拉不到超话列表，gsid 可能失效，请重新抓一份更新 WEIBO_GSID")
             failed += 1
             continue
-        if not topics:
-            print(f"✅ {tag}登录正常，今天超话已全部签完")
-            continue
-        print(f"🔍 {tag}待签 {len(topics)} 个超话")
+        print(f"🔍 {tag}关注 {len(topics)} 个超话")
         for i, topic in enumerate(topics):
+            if topic.get("done"):
+                print(f"⏭️ {tag}{topic['name']}：今日已签到，跳过")
+                continue
             ok, msg = sign_one(params, topic["page_id"])
             if ok is None:
                 print(f"⚠️ {tag}{topic['name']}：{msg}")
