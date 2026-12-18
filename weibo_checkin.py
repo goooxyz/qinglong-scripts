@@ -6,7 +6,7 @@ cron: 0 8 * * *
 """
 # 微博超话批量签到脚本（青龙面板用）
 #
-# 版本：1.0.5
+# 版本：1.0.6
 # 更新日期：2026-12-18
 # 仓库地址：https://github.com/goooxyz/qinglong-scripts
 # 依赖：无，不用安装任何东西，青龙自带 Python3 就能跑。
@@ -166,10 +166,23 @@ def parse_topics(result):
 
 
 def fetch_topics(params):
+    """返回 (状态, 待签列表)。状态 ok=登录正常，fail=gsid 失效或接口异常。
+    待签为空不等于签完：先确认登录态和超话区都在，再判空。"""
     status, result = _post("/2/profile/me", params)
-    if status != 200:
-        return []
-    return parse_topics(result)
+    if status != 200 or not result:
+        return "fail", []
+    mine = result.get("mineinfo") or {}
+    if not mine.get("uid"):
+        return "fail", []
+    has_chaohua = any(
+        re.search(r"100808[0-9a-f]{32}",
+                  json.dumps(sub.get("click") or {}, ensure_ascii=False))
+        for item in result.get("items") or []
+        for sub in item.get("items") or []
+    )
+    if not has_chaohua:
+        return "fail", []
+    return "ok", parse_topics(result)
 
 
 def sign_one(params, page_id):
@@ -221,13 +234,16 @@ def main():
     for idx, params in enumerate(accounts, 1):
         tag = f"账号{idx} " if multi else ""
         print(f"── {tag}开始签到 ──")
-        topics = fetch_topics(params)
-        if not topics:
+        state, topics = fetch_topics(params)
+        if state != "ok":
             print(f"❌ {tag}拉不到超话列表，gsid 可能失效")
             problems.append(f"{tag}拉不到超话列表，gsid 可能失效，请重新抓一份更新 WEIBO_GSID")
             failed += 1
             continue
-        print(f"🔍 {tag}共关注 {len(topics)} 个超话")
+        if not topics:
+            print(f"✅ {tag}登录正常，今天超话已全部签完")
+            continue
+        print(f"🔍 {tag}待签 {len(topics)} 个超话")
         for i, topic in enumerate(topics):
             ok, msg = sign_one(params, topic["page_id"])
             if ok is None:
