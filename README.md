@@ -75,3 +75,5 @@
 | [tieba_checkin.py](tieba_checkin.py) | 百度贴吧签到（关注的吧全签） | `30 7 * * *` | `TIEBA_BDUSS`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/tieba_checkin.py |
 | [netease_checkin.py](netease_checkin.py) | 网易云音乐签到（手机端、网页端、云贝） | `30 9 * * *` | `MUSIC_COOKIE`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/netease_checkin.py |
 | [coolapk_daily.py](coolapk_daily.py) | 酷安每日登录 | `10 8 * * *` | `COOLAPK_AUTH`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/coolapk_daily.py |
+| [ezviz_capture.py](ezviz_capture.py) | 萤石摄像头定时抓拍 | `0 8-20/2 * * *` | `EZVIZ_AUTH`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/ezviz_capture.py |
+| [leigod_pause.py](leigod_pause.py) | 雷神加速器时长暂停 | `0 3 * * *` | `LEIGOD_TOKEN`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/leigod_pause.py |
