@@ -77,3 +77,4 @@
 | [coolapk_daily.py](coolapk_daily.py) | 酷安每日登录 | `10 8 * * *` | `COOLAPK_AUTH`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/coolapk_daily.py |
 | [ezviz_capture.py](ezviz_capture.py) | 萤石摄像头定时抓拍 | `0 8-20/2 * * *` | `EZVIZ_AUTH`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/ezviz_capture.py |
 | [leigod_pause.py](leigod_pause.py) | 雷神加速器时长暂停 | `0 3 * * *` | `LEIGOD_TOKEN`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/leigod_pause.py |
+| [v2ex_checkin.py](v2ex_checkin.py) | V2EX 每日签到领铜币 | `23 8 * * *` | `V2EX_COOKIE`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/v2ex_checkin.py |
