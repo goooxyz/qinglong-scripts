@@ -19,8 +19,8 @@
 #   上传的步数是随机生成的，小米运动 App 里显示的就是这个数；
 #   小米运动的密码改了，要同步改这里的变量；
 #   如果小米运动改了登录方式导致脚本跑不通，会推送提醒。
-# 版本：1.0.3
-# 更新日期：2026-12-17
+# 版本：1.0.4
+# 更新日期：2026-12-18
 
 import hashlib
 import json
@@ -318,7 +318,7 @@ def main():
     accounts = _load_accounts()
     if not accounts:
         print("没有配账号：请在青龙面板建环境变量 MI_AUTH，格式：手机号&密码")
-        _notify("小米运动步数失败", "没有配账号：请在青龙面板建环境变量 MI_AUTH，格式：手机号&密码")
+        _notify("小米运动步数失败 ❌", "❌ 没有配账号：请在青龙面板建环境变量 MI_AUTH，格式：手机号&密码")
         return 1
     min_step, max_step = _step_range()
     if min_step < 0:
@@ -328,6 +328,7 @@ def main():
     goal = _int_env("MI_GOAL", 8000)
     date_str = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d")
     results = []
+    fail_results = []
     failed = 0
     for phone, password in accounts:
         masked = _mask_phone(phone)
@@ -337,19 +338,21 @@ def main():
             results.append(line)
         except RuntimeError as e:
             failed += 1
-            line = "账号【%s】失败：%s" % (masked, e)
+            line = "❌ 账号【%s】失败：%s" % (masked, e)
             print(line)
             results.append(line)
+            fail_results.append(line)
         except Exception as e:
             failed += 1
-            line = "账号【%s】失败：%s" % (masked, e)
+            line = "❌ 账号【%s】失败：%s" % (masked, e)
             print(line)
             results.append(line)
+            fail_results.append(line)
     ok_count = len(accounts) - failed
     print("全部完成：成功 %s 个，失败 %s 个" % (ok_count, failed))
     if failed or os.environ.get("MI_NOTIFY_ON_SUCCESS", "").strip() == "1":
-        title = "小米运动步数%s" % ("完成" if not failed else "失败")
-        _notify(title, "\n".join(results))
+        title = "小米运动步数%s" % ("完成" if not failed else "失败 ❌")
+        _notify(title, "\n".join(fail_results if failed else results))
     return 1 if failed else 0
 
 

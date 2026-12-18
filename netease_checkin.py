@@ -16,8 +16,8 @@
 #   Cookie 过期、签到失败时推送一次；每天成功默认不推送。
 # 要注意什么：
 #   Cookie 一般能用很久，失效了重新按上面的方法复制一份更新变量。
-# 版本：1.0.2
-# 更新日期：2026-12-17
+# 版本：1.0.4
+# 更新日期：2026-12-18
 
 import base64
 import json
@@ -214,12 +214,12 @@ def sign_result(resp):
 def run_account(idx, value):
     music_u, csrf, full_cookie = extract_music_u(value)
     if not music_u:
-        return False, ["账号%d：MUSIC_COOKIE 是空的" % idx]
+        return False, ["❌ 账号%d：MUSIC_COOKIE 是空的" % idx]
     ne = Netease(music_u, csrf, full_cookie)
     acc = ne.account()
     profile = acc.get("profile") or {}
     if acc.get("code") != 200 or not profile:
-        return False, ["账号%d：Cookie 已过期或未登录，请重新登录 music.163.com 复制 Cookie 更新变量" % idx]
+        return False, ["❌ 账号%d：Cookie 已过期或未登录，请重新登录 music.163.com 复制 Cookie 更新变量" % idx]
     logs = ["%s" % (profile.get("nickname") or "账号%d" % idx)]
     ok = True
     good, msg = sign_result(ne.daily_sign(0))
@@ -228,7 +228,7 @@ def run_account(idx, value):
     resp = ne.daily_sign(1)
     good, msg = sign_result(resp)
     if not good and resp.get("code") == 403:
-        logs.append("网页端：被网易云拦下了，不影响另外两项")
+        logs.append("❌ 网页端：被网易云拦下了，不影响另外两项")
     else:
         logs.append("网页端：%s" % msg)
         ok = ok and good
@@ -241,7 +241,7 @@ def run_account(idx, value):
         else:
             logs.append("云贝：今天已签到")
     else:
-        logs.append("云贝：%s" % (resp.get("message") or resp.get("msg") or ("错误码 %s" % resp.get("code"))))
+        logs.append("❌ 云贝：%s" % (resp.get("message") or resp.get("msg") or ("错误码 %s" % resp.get("code"))))
         ok = False
     return ok, logs
 
@@ -281,23 +281,27 @@ def main():
         msg = "没有配置 MUSIC_COOKIE，请按脚本头说明添加环境变量"
         print(msg)
         if send:
-            send("网易云音乐签到", msg)
+            send("网易云音乐签到失败 ❌", "❌ " + msg)
         return 1
 
     all_ok = True
     report = []
+    fail_report = []
     for i, value in enumerate(values, 1):
         try:
             ok, logs = run_account(i, value)
         except Exception as e:
-            ok, logs = False, ["账号%d：运行出错 %s" % (i, e)]
+            ok, logs = False, ["❌ 账号%d：运行出错 %s" % (i, e)]
         all_ok = all_ok and ok
         for line in logs:
             print(line)
         report.extend(logs)
+        if not ok:
+            fail_report.extend(logs)
 
     if send and (not all_ok or notify_on_success):
-        send("网易云音乐签到" + ("完成" if all_ok else "有失败"), "\n".join(report))
+        body = "\n".join(report if all_ok else fail_report)
+        send("网易云音乐签到" + ("完成" if all_ok else "失败 ❌"), body)
     return 0 if all_ok else 1
 
 

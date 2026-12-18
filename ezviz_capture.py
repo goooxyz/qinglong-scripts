@@ -3,8 +3,8 @@
 """
 new Env('萤石定时抓拍')
 cron: 0 8-20/2 * * *
-版本：1.0.1
-更新日期：2026-12-17
+版本：1.0.2
+更新日期：2026-12-18
 仓库地址：https://github.com/goooxyz/qinglong-scripts
 
 脚本是干嘛的：
@@ -166,9 +166,9 @@ def split_accounts():
 def main():
     accounts = split_accounts()
     if not accounts:
-        msg = "没配账号：请在青龙面板建环境变量 EZVIZ_AUTH，格式是 AppKey&Secret"
+        msg = "❌ 没配账号：请在青龙面板建环境变量 EZVIZ_AUTH，格式是 AppKey&Secret"
         log(msg)
-        notify("萤石定时抓拍失败", msg)
+        notify("萤石定时抓拍失败 ❌", msg)
         return 1
 
     serial_want = os.environ.get("EZVIZ_DEVICE_SERIAL", "").strip()
@@ -182,7 +182,7 @@ def main():
         token, err = get_token(app_key, app_secret)
         if token is None:
             log(label + "失败：" + err)
-            results.append(label + "失败：" + err)
+            results.append("❌ " + label + "失败：" + err)
             failed += 1
             continue
         api_base = err  # get_token 成功时第二个返回值是 areaDomain
@@ -191,20 +191,20 @@ def main():
             serial, err2 = first_online_serial(api_base, token)
             if serial is None:
                 log(label + "失败：" + err2)
-                results.append(label + "失败：" + err2)
+                results.append("❌ " + label + "失败：" + err2)
                 failed += 1
                 continue
         pic_url, err3 = capture(api_base, token, serial, channel_no)
         if pic_url is None:
             log(label + "失败：" + err3)
-            results.append(label + "失败：" + err3)
+            results.append("❌ " + label + "失败：" + err3)
             failed += 1
             continue
         log(label + "抓拍成功，摄像头 " + serial + "，照片：" + pic_url)
         results.append(label + "抓拍成功，摄像头 " + serial + "\n照片链接：" + pic_url)
 
     if failed:
-        notify("萤石定时抓拍失败", "\n".join(results))
+        notify("萤石定时抓拍失败 ❌", "\n".join(results))
         return 1
     if notify_on_noop or True:
         # 抓拍成功的照片就是要推给你的内容，默认就推送

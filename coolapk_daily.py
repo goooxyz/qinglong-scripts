@@ -20,8 +20,8 @@
 # 要注意什么：
 #   复制到的文字里有你的登录信息，只填进自己的青龙，不要发给别人。
 #   登录信息会过期，失效了按上面步骤重新复制一份更新变量。
-# 版本：1.0.4
-# 更新日期：2026-12-17
+# 版本：1.0.5
+# 更新日期：2026-12-18
 
 import base64
 import hashlib
@@ -195,36 +195,41 @@ def run_account(auth, tag):
         return True, "%s酷安登录成功 %s" % (tag, name)
     msg = prof.get("message") or cfg.get("message") or ("HTTP %s" % status2)
     print("❌ %s酷安登录失败：%s" % (tag, msg))
-    return False, "%s酷安登录失败：%s（登录信息可能过期，重新抓一份）" % (tag, msg)
+    return False, "❌ %s酷安登录失败：%s（登录信息可能过期，重新抓一份）" % (tag, msg)
 
 
 def main():
     accounts = split_accounts(os.environ.get("COOLAPK_AUTH", ""))
+    notify = load_notify()
     if not accounts:
         print("❌ 缺少环境变量 COOLAPK_AUTH")
+        if notify:
+            notify("酷安每日登录失败 ❌", "❌ 缺少环境变量 COOLAPK_AUTH")
         return 1
-    notify = load_notify()
-    lines, failed = [], 0
+    lines, fail_lines, failed = [], [], 0
     for i, raw in enumerate(accounts, 1):
         tag = ("账号%d " % i) if len(accounts) > 1 else ""
         try:
             auth = parse_auth(raw)
         except Exception:
             print("❌ %sCOOLAPK_AUTH 看不懂：请按脚本头说明复制整段 cURL 原样粘贴" % tag)
+            fail_lines.append("❌ %sCOOLAPK_AUTH 看不懂：请按脚本头说明复制整段 cURL 原样粘贴" % tag)
             failed += 1
             continue
         try:
             ok, msg = run_account(auth, tag)
         except RuntimeError as e:
             print("❌ %s%s" % (tag, e))
-            lines.append("%s%s" % (tag, e))
+            fail_lines.append("❌ %s%s" % (tag, e))
             failed += 1
             continue
         lines.append(msg)
         if not ok:
+            fail_lines.append(msg)
             failed += 1
     if notify and (failed or os.environ.get("COOLAPK_NOTIFY_ON_SUCCESS") == "1"):
-        notify("酷安每日登录" + ("失败 ❌" if failed else "成功 ✅"), "\n".join(lines))
+        notify("酷安每日登录" + ("失败 ❌" if failed else "成功 ✅"),
+               "\n".join(fail_lines if failed else lines))
     return 1 if failed else 0
 
 

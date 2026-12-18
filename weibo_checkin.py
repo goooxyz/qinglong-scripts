@@ -6,7 +6,7 @@ cron: 0 8 * * *
 """
 # 微博超话批量签到脚本（青龙面板用）
 #
-# 版本：1.0.7
+# 版本：1.0.13
 # 更新日期：2026-12-18
 # 仓库地址：https://github.com/goooxyz/qinglong-scripts
 # 依赖：无，不用安装任何东西，青龙自带 Python3 就能跑。
@@ -186,7 +186,7 @@ def sign_one(params, page_id):
         "http://i.chaohua.weibo.com/mobile/shproxy/active_fcheckin"
         f"?container_id={page_id}&pageid={page_id}"
         "&scene_id=bottom_mine_checkin&scheme_type=1"
-    )
+   )
     status, result = _get("/2/page/button", params,
                           {"request_url": request_url})
     if status != 200:
@@ -206,12 +206,13 @@ def sign_one(params, page_id):
 def notify(title, body):
     if ql_send is None:
         print("ℹ️ 未找到 notify.py，跳过推送")
-        return
-    try:
-        ql_send(title, body)
-        print(f"📣 推送成功：{title}")
-    except Exception as e:
-        print(f"⚠️ 推送失败：{e}")
+    else:
+        try:
+            ql_send(title, body)
+            print(f"📣 推送成功：{title}")
+        except Exception as e:
+            print(f"⚠️ 推送失败：{e}")
+
 
 
 def main():
@@ -219,7 +220,7 @@ def main():
         accounts = load_accounts()
     except ValueError as e:
         print(f"❌ {e}")
-        notify("微博超话签到失败：凭据配置错误", str(e))
+        notify("微博超话签到失败：凭据配置错误 ❌", "❌ " + str(e))
         return 1
 
     notify_on_noop = os.environ.get("WEIBO_NOTIFY_ON_NOOP", "0").strip() == "1"
@@ -233,7 +234,7 @@ def main():
         state, topics = fetch_topics(params)
         if state != "ok":
             print(f"❌ {tag}拉不到超话列表，gsid 可能失效")
-            problems.append(f"{tag}拉不到超话列表，gsid 可能失效，请重新抓一份更新 WEIBO_GSID")
+            problems.append(f"❌ {tag}拉不到超话列表，gsid 可能失效，请重新抓一份更新 WEIBO_GSID")
             failed += 1
             continue
         print(f"🔍 {tag}关注 {len(topics)} 个超话")
@@ -245,25 +246,23 @@ def main():
             if ok is None:
                 print(f"⚠️ {tag}{topic['name']}：{msg}")
                 failed += 1
-                failed_list.append(f"{tag}{topic['name']}（{msg}）")
+                failed_list.append(f"❌ {tag}{topic['name']}（{msg}）")
             elif ok:
                 print(f"✅ {tag}{topic['name']}：{msg}")
                 signed.append(f"{tag}{topic['name']}")
             else:
                 print(f"❌ {tag}{topic['name']}：签到失败（{msg}）")
                 failed += 1
-                failed_list.append(f"{tag}{topic['name']}（{msg}）")
+                failed_list.append(f"❌ {tag}{topic['name']}（{msg}）")
             if i < len(topics) - 1:
                 time.sleep(random.uniform(5, 10))
 
     if failed_list or problems:
         body = ""
-        if signed:
-            body += f"签到成功（{len(signed)} 个）\n\n"
         if failed_list:
-            body += "签到失败：\n" + "\n".join(failed_list) + "\n\n"
+            body += "\n".join(failed_list) + "\n\n"
         if problems:
-            body += "账号问题：\n" + "\n".join(problems)
+            body += "\n".join(problems)
         notify("微博超话签到失败 ❌", body.rstrip())
     elif notify_on_noop:
         notify("微博超话签到完成", f"全部 {len(signed)} 个超话签到完成。")

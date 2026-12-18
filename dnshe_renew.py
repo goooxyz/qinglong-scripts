@@ -6,8 +6,8 @@ cron: 0 9 * * *
 """
 # DNSHE 免费域名自动续期脚本（青龙面板用）
 #
-# 版本：1.0.6
-# 更新日期：2026-12-17
+# 版本：1.0.7
+# 更新日期：2026-12-18
 # 仓库地址：https://github.com/goooxyz/qinglong-scripts
 # 依赖：无，不用安装任何东西，青龙自带 Python3 就能跑。
 #
@@ -170,7 +170,7 @@ def check_dependencies():
         return True
     msg = f"缺少依赖：{', '.join(missing)}，请在青龙「依赖管理」里安装后再运行本脚本"
     print(f"❌ {msg}")
-    notify("DNSHE续期失败：缺少依赖", msg)
+    notify("DNSHE续期失败：缺少依赖 ❌", "❌ " + msg)
     return False
 
 
@@ -181,7 +181,7 @@ def main():
         auths = load_auths()
     except ValueError as e:
         print(f"❌ {e}，请在青龙环境变量里配置")
-        notify("DNSHE续期失败：凭据配置错误", f"{e}\n请检查青龙环境变量 DNSHE_API_AUTH，格式：API Key;API Secret")
+        notify("DNSHE续期失败：凭据配置错误 ❌", f"❌ {e}\n请检查青龙环境变量 DNSHE_API_AUTH，格式：API Key;API Secret")
         return 1
 
     threshold_days = int(os.environ.get("DNSHE_RENEW_DAYS", "30"))
@@ -202,10 +202,10 @@ def main():
         if status != 200 or not result.get("success"):
             print(f"❌ {tag}拉取域名列表失败 HTTP {status}: {result}")
             if status in (401, 403):
-                problems.append(f"{tag}API Key/Secret 失效（HTTP {status}）"
+                problems.append(f"❌ {tag}API Key/Secret 失效（HTTP {status}）"
                                 "，请去 my.dnshe.com → API管理 重新生成，更新青龙变量 DNSHE_API_AUTH")
             else:
-                problems.append(f"{tag}查不到账号状态（HTTP {status}）"
+                problems.append(f"❌ {tag}查不到账号状态（HTTP {status}）"
                                 "，可能是网络问题或 DNSHE 接口异常，请看青龙日志")
             failed += 1
             continue
@@ -244,11 +244,11 @@ def main():
             else:
                 print(f"❌ {tag}{full}: 续期失败 HTTP {status2}: {r2}")
                 failed += 1
-                failed_list.append(f"{tag}{full}（HTTP {status2}：{str(r2)[:200]}）")
+                failed_list.append(f"❌ {tag}{full}（HTTP {status2}：{str(r2)[:200]}）")
 
     if renewed or failed_list or problems:
         body = ""
-        if renewed:
+        if renewed and not failed_list and not problems:
             body += "续期成功：\n" + "\n".join(renewed) + "\n\n"
         if failed_list:
             body += "续期失败：\n" + "\n".join(failed_list) + "\n\n"

@@ -15,8 +15,8 @@
 # 要注意什么：
 #   BDUSS 一般能用很久，失效了重新按上面的方法复制一份更新变量；
 #   关注的贴吧越多跑得越久，脚本会一个个慢慢签，不用管它。
-# 版本：1.0.1
-# 更新日期：2026-12-17
+# 版本：1.0.2
+# 更新日期：2026-12-18
 
 import hashlib
 import json
@@ -111,14 +111,14 @@ class Tieba:
 def run_account(idx, value):
     bduss = extract_bduss(value)
     if not bduss:
-        return False, ["账号%d：TIEBA_BDUSS 是空的" % idx]
+        return False, ["❌ 账号%d：TIEBA_BDUSS 是空的" % idx]
     tb = Tieba(bduss)
     tbs = tb.tbs()
     if not tbs:
-        return False, ["账号%d：BDUSS 已过期或未登录，请重新登录贴吧复制 BDUSS 更新变量" % idx]
+        return False, ["❌ 账号%d：BDUSS 已过期或未登录，请重新登录贴吧复制 BDUSS 更新变量" % idx]
     forums = tb.followed_forums()
     if not forums:
-        return False, ["账号%d：没取到关注的贴吧列表，可能是 BDUSS 有问题或账号没关注任何贴吧" % idx]
+        return False, ["❌ 账号%d：没取到关注的贴吧列表，可能是 BDUSS 有问题或账号没关注任何贴吧" % idx]
 
     todo = [f for f in forums if not f.get("is_sign")]
     already = len(forums) - len(todo)
@@ -134,10 +134,10 @@ def run_account(idx, value):
             failed.append("%s（%s）" % (f["forum_name"], r.get("error_msg") or code))
         time.sleep(random.uniform(1, 2))
 
-    logs = ["账号%d：关注 %d 个吧，新签 %d 个，已签过 %d 个，失败 %d 个"
+    logs = [("❌ " if failed else "") + "账号%d：关注 %d 个吧，新签 %d 个，已签过 %d 个，失败 %d 个"
             % (idx, len(forums), signed, already, len(failed))]
     if failed:
-        logs.append("签不上的：" + "、".join(failed[:10]) + (" 等" if len(failed) > 10 else ""))
+        logs.append("❌ 签不上的：" + "、".join(failed[:10]) + (" 等" if len(failed) > 10 else ""))
     return not failed, logs
 
 
@@ -184,23 +184,27 @@ def main():
         msg = "没有配置 TIEBA_BDUSS，请按脚本头说明添加环境变量"
         print(msg)
         if send:
-            send("百度贴吧签到", msg)
+            send("百度贴吧签到失败 ❌", "❌ " + msg)
         return 1
 
     all_ok = True
     report = []
+    fail_report = []
     for i, value in enumerate(values, 1):
         try:
             ok, logs = run_account(i, value)
         except Exception as e:
-            ok, logs = False, ["账号%d：运行出错 %s" % (i, e)]
+            ok, logs = False, ["❌ 账号%d：运行出错 %s" % (i, e)]
         all_ok = all_ok and ok
         for line in logs:
             print(line)
         report.extend(logs)
+        if not ok:
+            fail_report.extend(logs)
 
     if send and (not all_ok or notify_on_success):
-        send("百度贴吧签到" + ("完成" if all_ok else "有失败"), "\n".join(report))
+        body = "\n".join(report if all_ok else fail_report)
+        send("百度贴吧签到" + ("完成" if all_ok else "失败 ❌"), body)
     return 0 if all_ok else 1
 
 

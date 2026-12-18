@@ -18,7 +18,7 @@
 # 要注意什么：
 #   Cookie 一般能用很久，失效了重新按上面的方法复制一份更新变量；
 #   投币是真花硬币的，不想投就把 BILI_COIN_NUM 填 0。
-# 版本：1.0.3
+# 版本：1.0.4
 # 更新日期：2026-12-18
 
 import hashlib
@@ -191,11 +191,11 @@ def run_account(idx, cookie, coin_num):
     logs = []
     bili = Bili(cookie)
     if not bili.csrf:
-        return False, ["账号%d：Cookie 里缺 bili_jct，复制不完整，请重新复制整串 Cookie" % idx]
+        return False, ["❌ 账号%d：Cookie 里缺 bili_jct，复制不完整，请重新复制整串 Cookie" % idx]
     nav = bili.nav()
     data = nav.get("data") or {}
     if nav.get("code") != 0 or not data.get("isLogin"):
-        return False, ["账号%d：Cookie 已过期或未登录，请重新登录 bilibili.com 复制 Cookie 更新变量" % idx]
+        return False, ["❌ 账号%d：Cookie 已过期或未登录，请重新登录 bilibili.com 复制 Cookie 更新变量" % idx]
     uname = data.get("uname") or "账号%d" % idx
     level = (data.get("level_info") or {}).get("current_level", "?")
     balance = data.get("money", 0)
@@ -215,7 +215,7 @@ def run_account(idx, cookie, coin_num):
     if need_watch or need_share or need_coin:
         videos = bili.popular_videos()
         if not videos:
-            logs.append("取不到热门视频列表，观看/分享/投币跳过")
+            logs.append("❌ 取不到热门视频列表，观看/分享/投币跳过")
     random.shuffle(videos)
 
     ok = True
@@ -223,14 +223,14 @@ def run_account(idx, cookie, coin_num):
         if bili.watch(videos[0]):
             logs.append("观看视频完成")
         else:
-            logs.append("观看视频失败")
+            logs.append("❌ 观看视频失败")
             ok = False
     if need_share and videos:
         v = videos[1] if len(videos) > 1 else videos[0]
         if bili.share(v):
             logs.append("分享视频完成")
         else:
-            logs.append("分享视频失败")
+            logs.append("❌ 分享视频失败")
             ok = False
     if need_coin and videos:
         if balance <= 0:
@@ -247,7 +247,7 @@ def run_account(idx, cookie, coin_num):
                     done += 1
                     time.sleep(random.uniform(2, 4))
                 else:
-                    logs.append("投币失败：%s" % (r.get("message") or r.get("code")))
+                    logs.append("❌ 投币失败：%s" % (r.get("message") or r.get("code")))
                     break
             logs.append("投币完成 %d 个" % done)
             if done < need_coin and balance >= need_coin:
@@ -303,23 +303,27 @@ def main():
         msg = "没有配置 BILI_COOKIE，请按脚本头说明添加环境变量"
         print(msg)
         if send:
-            send("B站每日任务", msg)
+            send("B站每日任务失败 ❌", "❌ " + msg)
         return 1
 
     all_ok = True
     report = []
+    fail_report = []
     for i, cookie in enumerate(cookies, 1):
         try:
             ok, logs = run_account(i, cookie, coin_num)
         except Exception as e:
-            ok, logs = False, ["账号%d：运行出错 %s" % (i, e)]
+            ok, logs = False, ["❌ 账号%d：运行出错 %s" % (i, e)]
         all_ok = all_ok and ok
         for line in logs:
             print(line)
         report.extend(logs)
+        if not ok:
+            fail_report.extend(logs)
 
     if send and (not all_ok or notify_on_success):
-        send("B站每日任务" + ("完成" if all_ok else "有失败"), "\n".join(report))
+        body = "\n".join(report if all_ok else fail_report)
+        send("B站每日任务" + ("完成" if all_ok else "失败 ❌"), body)
     return 0 if all_ok else 1
 
 

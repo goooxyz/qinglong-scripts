@@ -1,8 +1,8 @@
 # new Env('联想乐豆膨胀机')
 # cron: 0 9 1 * *
 # 仓库：https://github.com/goooxyz/qinglong-scripts
-# 版本：1.0.1
-# 更新日期：2026-12-17
+# 版本：1.0.2
+# 更新日期：2026-12-18
 #
 # 脚本用途：自动参加联想乐豆膨胀机活动。活动通常每月一期、每期每人限
 #           参与 1 次，投入 100 乐豆，最低膨胀 5 倍（500 乐豆）、最高
@@ -410,7 +410,7 @@ def main():
     accounts = load_accounts()
     if not accounts:
         print("❌ 未配置 LENOVO_AUTH / LENOVO_BASEINFO")
-        notify("联想乐豆膨胀机", "未配置 LENOVO_AUTH / LENOVO_BASEINFO")
+        notify("联想乐豆膨胀机失败 ❌", "❌ 未配置 LENOVO_AUTH / LENOVO_BASEINFO")
         return 1
     lines = []
     failed = 0
@@ -420,10 +420,10 @@ def main():
         except Exception as e:
             ok, text = False, f"出错：{e}"
         print(("✅ " if ok else "❌ ") + f"账号{i}：{text}")
-        lines.append(f"账号{i}：{text}")
+        lines.append(("✅ " if ok else "❌ ") + f"账号{i}：{text}")
         if not ok:
             failed += 1
-    notify("联想乐豆膨胀机", "\n".join(lines))
+    notify("联想乐豆膨胀机" + ("失败 ❌" if failed else "完成"), "\n".join(lines))
     return 1 if failed else 0
 
 

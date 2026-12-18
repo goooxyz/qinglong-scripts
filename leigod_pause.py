@@ -3,8 +3,8 @@
 """
 new Env('雷神加速器时长暂停')
 cron: 0 3 * * *
-版本：1.0.1
-更新日期：2026-12-17
+版本：1.0.2
+更新日期：2026-12-18
 仓库地址：https://github.com/goooxyz/qinglong-scripts
 
 脚本是干嘛的：
@@ -169,7 +169,7 @@ def do_one(label, token):
     """处理一个账号，返回 (结果行, 是否失败)。"""
     info, err = get_user_info(token)
     if info is None:
-        msg = "账号【%s】失败：%s" % (label, err)
+        msg = "❌ 账号【%s】失败：%s" % (label, err)
         if "过期" in err or "token" in err.lower() or "登录" in err or "失效" in err:
             msg += "（凭证过期了，请重新获取 LEIGOD_TOKEN）"
         log(msg)
@@ -184,7 +184,7 @@ def do_one(label, token):
             msg = "账号【%s】已经暂停过了，不用再停" % label
             log(msg)
             return msg, False
-        msg = "账号【%s】暂停失败：%s" % (label, msg2)
+        msg = "❌ 账号【%s】暂停失败：%s" % (label, msg2)
         log(msg)
         return msg, True
     info2, _ = get_user_info(token)
@@ -199,6 +199,7 @@ def do_one(label, token):
 def main():
     notify_on_noop = os.environ.get("LEIGOD_NOTIFY_ON_NOOP", "") == "1"
     results = []
+    fail_results = []
     failed = 0
     acted = 0
 
@@ -208,14 +209,16 @@ def main():
         if token and token not in tokens:
             tokens.append(token)
         elif not token:
-            msg = "Cookie 里没找到凭证 account_token，请改填 LEIGOD_TOKEN"
+            msg = "❌ Cookie 里没找到凭证 account_token，请改填 LEIGOD_TOKEN"
             log(msg)
             results.append(msg)
+            fail_results.append(msg)
             failed += 1
     for idx, token in enumerate(tokens, 1):
         msg, is_fail = do_one("凭证%d %s" % (idx, mask(token)), token)
         results.append(msg)
         if is_fail:
+            fail_results.append(msg)
             failed += 1
         elif "已暂停，时长不再扣了" in msg or "请在客户端里确认" in msg:
             acted += 1
@@ -232,10 +235,10 @@ def main():
             if len(rebuilt) >= 2:
                 auths = rebuilt
         if not auths:
-            msg = "没配账号：请在青龙面板建环境变量 LEIGOD_TOKEN（凭证）、LEIGOD_COOKIE（浏览器 Cookie）或 LEIGOD_AUTH（手机号&密码）"
+            msg = "❌ 没配账号：请在青龙面板建环境变量 LEIGOD_TOKEN（凭证）、LEIGOD_COOKIE（浏览器 Cookie）或 LEIGOD_AUTH（手机号&密码）"
             log(msg)
             results.append(msg)
-            notify("雷神加速器时长暂停失败", "\n".join(results))
+            notify("雷神加速器时长暂停失败 ❌", "\n".join(fail_results + [msg]))
             return 1
         for idx, auth in enumerate(auths, 1):
             if "&" in auth:
@@ -243,28 +246,31 @@ def main():
             elif ";" in auth:
                 phone, password = auth.split(";", 1)
             else:
-                msg = "账号%d配置不对：请填成 手机号&密码 的格式" % idx
+                msg = "❌ 账号%d配置不对：请填成 手机号&密码 的格式" % idx
                 log(msg)
                 results.append(msg)
+                fail_results.append(msg)
                 failed += 1
                 continue
             phone, password = phone.strip(), password.strip()
             token, err = legacy_login(phone, password)
             if token is None:
-                msg = "账号【%s】失败：%s" % (mask(phone), err)
+                msg = "❌ 账号【%s】失败：%s" % (mask(phone), err)
                 log(msg)
                 results.append(msg)
+                fail_results.append(msg)
                 failed += 1
                 continue
             msg, is_fail = do_one(mask(phone), token)
             results.append(msg)
             if is_fail:
+                fail_results.append(msg)
                 failed += 1
             elif "已暂停，时长不再扣了" in msg or "请在客户端里确认" in msg:
                 acted += 1
 
     if failed:
-        notify("雷神加速器时长暂停失败", "\n".join(results))
+        notify("雷神加速器时长暂停失败 ❌", "\n".join(fail_results))
         return 1
     if acted or notify_on_noop:
         notify("雷神加速器时长暂停", "\n".join(results))

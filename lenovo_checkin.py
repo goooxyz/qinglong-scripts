@@ -6,8 +6,8 @@ cron: 30 8 * * *
 """
 # 联想延保每日签到脚本（青龙面板用）
 #
-# 版本：1.0.20
-# 更新日期：2026-12-17
+# 版本：1.0.21
+# 更新日期：2026-12-18
 # 仓库地址：https://github.com/goooxyz/qinglong-scripts
 # 依赖：无，不用安装任何东西，青龙自带 Python3 就能跑。
 #
@@ -955,7 +955,7 @@ def check_dependencies():
         return True
     msg = f"缺少依赖：{', '.join(missing)}，请在青龙「依赖管理」里安装后再运行本脚本"
     print(f"❌ {msg}")
-    notify("联想延保签到失败：缺少依赖", msg)
+    notify("联想延保签到失败：缺少依赖 ❌", "❌ " + msg)
     return False
 
 
@@ -966,7 +966,7 @@ def main():
         accounts = load_accounts()
     except ValueError as e:
         print(f"❌ {e}")
-        notify("联想延保签到失败：凭据配置错误", str(e))
+        notify("联想延保签到失败：凭据配置错误 ❌", "❌ " + str(e))
         return 1
 
     multi = len(accounts) > 1
@@ -983,7 +983,7 @@ def main():
         info = _decode_baseinfo(baseinfo)
         if not info:
             print(f"❌ {tag}baseinfo 格式不对，请按脚本开头的注释重新获取自己的 baseinfo")
-            problems.append(f"{tag}baseinfo 格式不对，请按脚本开头的注释重新获取自己的 baseinfo")
+            problems.append(f"❌ {tag}baseinfo 格式不对，请按脚本开头的注释重新获取自己的 baseinfo")
             failed_count += 1
             continue
         deviceid = info.get("imei", "")
@@ -996,13 +996,13 @@ def main():
             ticket, err = _login(account, password, info)
             if not ticket:
                 print(f"❌ {tag}登录失败：{err}")
-                problems.append(f"{tag}登录失败：{err}")
+                problems.append(f"❌ {tag}登录失败：{err}")
                 failed_count += 1
                 break
             session, err = _get_session(ticket, baseinfo, deviceid)
             if not session:
                 print(f"❌ {tag}获取登录状态失败：{err}")
-                problems.append(f"{tag}获取登录状态失败：{err}")
+                problems.append(f"❌ {tag}获取登录状态失败：{err}")
                 failed_count += 1
                 break
             state, err, reward, days = _sign(session, baseinfo, deviceid)
@@ -1075,7 +1075,7 @@ def main():
             done.append("\n".join(lines + [summary]))
         else:
             print(f"❌ {tag}签到失败：{err}")
-            failed.append(f"{tag}签到失败：{err}")
+            failed.append(f"❌ {tag}签到失败：{err}")
             failed_count += 1
 
     body_parts = signed + done
