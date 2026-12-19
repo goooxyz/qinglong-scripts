@@ -3,8 +3,8 @@
 """
 new Env('V2EX每日签到')
 cron: 23 8 * * *
-版本：1.0.0
-更新日期：2026-12-18
+版本：1.0.1
+更新日期：2026-12-19
 仓库地址：https://github.com/goooxyz/qinglong-scripts
 
 用途：每天自动完成 V2EX 每日签到，领取铜币奖励。默认每天 08:23 运行。
@@ -20,6 +20,9 @@ cron: 23 8 * * *
   3. 青龙面板「环境变量」里新建变量，名称填 V2EX_COOKIE，
      值把刚复制的整段 Cookie 原样粘贴进去，保存即可。
 多账号：在青龙里同名变量 V2EX_COOKIE 建多条，一条放一个账号的整段 Cookie。
+可选变量：V2EX_PROXY。如果你的服务器直连打不开 V2EX（例如国内服务器），
+  填一个能打开 V2EX 的 HTTP 代理地址，例如 http://100.100.1.4:18080，
+  脚本会经这个代理访问；能直连就不用填。
 推送：签到成功、或今天已经签到时不推送；只有某个账号签到失败
   （例如 Cookie 失效）时才推送一条，说明哪个账号出了什么问题。
 注意事项：Cookie 相当于登录凭证，不要发给别人；如果推送提示
@@ -95,10 +98,17 @@ def fetch(cookie_header, url):
             "Cookie": cookie_header,
         },
     )
+    proxy = os.environ.get("V2EX_PROXY", "").strip()
+    if proxy:
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": proxy, "https": proxy})
+        )
+    else:
+        opener = urllib.request.build_opener()
     last_error = None
     for attempt in range(2):
         try:
-            with urllib.request.urlopen(request, timeout=20) as response:
+            with opener.open(request, timeout=20) as response:
                 body = response.read().decode("utf-8", errors="ignore")
                 return response.status, response.geturl(), body
         except urllib.error.HTTPError as exc:
