@@ -6,8 +6,8 @@ cron: 30 8 * * *
 """
 # 联想延保每日签到脚本（青龙面板用）
 #
-# 版本：1.0.21
-# 更新日期：2026-12-18
+# 版本：1.0.22
+# 更新日期：2026-12-19
 # 仓库地址：https://github.com/goooxyz/qinglong-scripts
 # 依赖：无，不用安装任何东西，青龙自带 Python3 就能跑。
 #
@@ -713,9 +713,9 @@ def _sign_key():
 
 
 def _member_tasks(session):
-    """做会员中心“天天赚乐豆”浏览任务，返回 (完成个数, 乐豆合计)；失败返回 (0, 0)。"""
+    """做会员中心“天天赚乐豆”浏览任务，返回 (完成个数, 乐豆合计, 经验合计)；失败返回 (0, 0, 0)。"""
     if not session.get("cookieval") or not session.get("lenovoid"):
-        return 0, 0
+        return 0, 0, 0
     import http.cookiejar
     ua = ("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 "
           "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36")
@@ -759,7 +759,7 @@ def _member_tasks(session):
     token = (data.get("data") or {}).get("serviceToken")
     if not token:
         print("⚠️ 天天赚乐豆：没拿到会员中心登录状态，本次跳过（不影响签到）")
-        return 0, 0
+        return 0, 0, 0
     headers["serviceToken"] = token
     profile = call(base + "/member-hp-webapi/v1/user/getUserProfileInformation"
                    f"?lenovoId={session['lenovoid']}", headers)
@@ -775,6 +775,7 @@ def _member_tasks(session):
     print(f"🧩 天天赚乐豆：待做 {todo_count} 个")
     done_count = 0
     ledou = 0
+    exp = 0
     for task in rows:
         if task.get("taskState") != 0 or task.get("type") == 13:
             continue
@@ -792,19 +793,29 @@ def _member_tasks(session):
                    f"?taskId={task_id}&channelId=1&state=1", headers)
         if str(fin.get("code")) == "0":
             gain = 0
+            gain_exp = 0
             gifts = (task.get("taskGiftTypeResVos") or {}).get(
                 "conventionalGiftTypes") or []
             for gift in gifts:
                 if gift.get("giftFormat") == 6:
                     gain += int(gift.get("goodsCount") or 0)
+                elif gift.get("giftFormat") == 8:
+                    gain_exp += int(gift.get("goodsCount") or 0)
             done_count += 1
             ledou += gain
-            print(f"🧩 天天赚乐豆完成：{task.get('name')}，+{gain} 乐豆")
+            exp += gain_exp
+            reward_parts = []
+            if gain:
+                reward_parts.append(f"+{gain} 乐豆")
+            if gain_exp:
+                reward_parts.append(f"+{gain_exp} 经验")
+            print(f"🧩 天天赚乐豆完成：{task.get('name')}"
+                  + ("，" + "、".join(reward_parts) if reward_parts else ""))
         else:
             print(f"⚠️ 天天赚乐豆完成失败：{task.get('name')}"
                   f"（code={fin.get('code')} {fin.get('msg') or fin.get('message') or fin.get('_error') or ''}）")
         time.sleep(random.uniform(5, 8))
-    return done_count, ledou
+    return done_count, ledou, exp
 
 
 def _leai_sign_and_chat(session, tag=""):
@@ -1038,15 +1049,18 @@ def main():
             print(line); lines.append(line)
             gain["乐豆"] += task_ledou
             try:
-                member_count, member_ledou = _member_tasks(session)
+                member_count, member_ledou, member_exp = _member_tasks(session)
             except Exception as e:
                 print(f"⚠️ 天天赚乐豆出错（不影响签到）：{e}")
-                member_count, member_ledou = 0, 0
+                member_count, member_ledou, member_exp = 0, 0, 0
             line = f"🎁 {tag}天天赚乐豆任务：完成 {member_count} 个"
             if member_ledou:
                 line += f"，+{member_ledou} 乐豆"
+            if member_exp:
+                line += f"，+{member_exp} 经验"
             print(line); lines.append(line)
             gain["乐豆"] += member_ledou
+            gain["经验"] += member_exp
             try:
                 leai_ledou, leai_line = _leai_sign_and_chat(session, tag)
             except Exception as e:
