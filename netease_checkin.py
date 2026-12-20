@@ -16,8 +16,8 @@
 #   Cookie 过期、签到失败时推送一次；每天成功默认不推送。
 # 要注意什么：
 #   Cookie 一般能用很久，失效了重新按上面的方法复制一份更新变量。
-# 版本：1.0.4
-# 更新日期：2026-12-18
+# 版本：1.0.5
+# 更新日期：2026-12-20
 
 import base64
 import json
@@ -151,6 +151,9 @@ def load_notify():
 
 def extract_music_u(value):
     value = value.strip()
+    # 粘贴时带进来的前缀清掉：如 "Cookie: " 或字段名前误带的一串数字
+    value = re.sub(r"(?i)^cookie:\s*", "", value)
+    value = re.sub(r"^\d+(?=[A-Za-z_][A-Za-z0-9_]*=)", "", value)
     m = re.search(r"MUSIC_U=([^;\s]+)", value)
     music_u = m.group(1) if m else value
     m = re.search(r"__csrf=([^;\s]+)", value)
@@ -218,9 +221,24 @@ def run_account(idx, value):
     ne = Netease(music_u, csrf, full_cookie)
     acc = ne.account()
     profile = acc.get("profile") or {}
+    used_fallback = False
+    if (acc.get("code") != 200 or not profile) and full_cookie:
+        # 整串 Cookie 没被认时，再只用 MUSIC_U+__csrf 试一次，
+        # 排除整串里其他字段把登录态搅掉的情况
+        minimal = "MUSIC_U=%s" % music_u
+        if csrf:
+            minimal += "; __csrf=%s" % csrf
+        ne2 = Netease(music_u, csrf, minimal)
+        acc2 = ne2.account()
+        profile2 = acc2.get("profile") or {}
+        if acc2.get("code") == 200 and profile2:
+            ne, acc, profile, used_fallback = ne2, acc2, profile2, True
     if acc.get("code") != 200 or not profile:
-        return False, ["❌ 账号%d：Cookie 已过期或未登录，请重新登录 music.163.com 复制 Cookie 更新变量" % idx]
+        return False, ["❌ 账号%d：Cookie 已过期或未登录（接口 code=%s，整串和 MUSIC_U 都试过），请重新登录 music.163.com 复制 Cookie 更新变量"
+                       % (idx, acc.get("code"))]
     logs = ["%s" % (profile.get("nickname") or "账号%d" % idx)]
+    if used_fallback:
+        logs.append("整串 Cookie 未被认，改用 MUSIC_U 登录成功")
     ok = True
     good, msg = sign_result(ne.daily_sign(0))
     logs.append("手机端：%s" % msg)
@@ -269,10 +287,11 @@ def _split_cookie_accounts(values):
 
 def main():
     values = []
+    # 整串 Cookie 的 P_INFO 等字段本身带 |，不能按 | 拆账号；
+    # 多账号靠同名变量多条（青龙用 & 拼接，_split_cookie_accounts 拆回）
     for line in os.environ.get("MUSIC_COOKIE", "").replace("\r", "\n").split("\n"):
-        for token in line.split("|"):
-            if token.strip():
-                values.append(token.strip())
+        if line.strip():
+            values.append(line.strip())
     values = _split_cookie_accounts(values)
     notify_on_success = os.environ.get("MUSIC_NOTIFY_ON_SUCCESS") == "1"
     send = load_notify()
