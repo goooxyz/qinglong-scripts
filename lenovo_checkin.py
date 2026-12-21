@@ -6,8 +6,8 @@ cron: 30 8 * * *
 """
 # 联想延保每日签到脚本（青龙面板用）
 #
-# 版本：1.0.22
-# 更新日期：2026-12-19
+# 版本：1.0.23
+# 更新日期：2026-12-21
 # 仓库地址：https://github.com/goooxyz/qinglong-scripts
 # 依赖：无，不用安装任何东西，青龙自带 Python3 就能跑。
 #
@@ -16,7 +16,9 @@ cron: 30 8 * * *
 #   已经签过的自动跳过。签到页的日常浏览任务（浏览几秒得乐豆）
 #   和会员中心“天天赚乐豆”的浏览任务也会顺带做掉，
 #   联想乐享AI的每日签到（每天 +10 乐豆，连签还有额外奖励）
-#   也会一起签掉，已经签过的自动跳过；签完还会顺带在乐享AI里
+#   也会一起签掉，已经签过的自动跳过；进社区的「每日登陆社区」
+#   积分（每天 +5 分）也会顺带领掉，已经领过的自动跳过；
+#   签完还会顺带在乐享AI里
 #   发一句话做每日互动任务，互动得的乐豆也一起算进结果里。
 #   签完还会查一下当前累计的延保券天数、
 #   积分和乐豆总数，一起写进日志和推送里。
@@ -410,6 +412,63 @@ def _sign(session, baseinfo, deviceid):
         return "ok", "", reward, days
     return "done", "", reward, days
 
+
+
+def _daily_login_points(session):
+    """领「每日登陆社区」积分，返回 (本次到账分, 今日此前已领分)。
+
+    2026-12-21 抓包确认的链路：带登录 cookie 打开社区首页后，
+    首页的 circle.php 请求会把论坛登录态建好，再进个人中心
+    （center / home.html?mod=space）服务端就发每日登陆积分。
+    只请求首页不进个人中心不发分。是否到账以积分记录页
+    前后对比为准，不凭请求成功就报领到。
+    """
+    if not session.get("cookieval"):
+        return 0, 0
+    import http.cookiejar
+    ua = ("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 "
+          "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36")
+    jar = http.cookiejar.CookieJar()
+    jar.set_cookie(http.cookiejar.Cookie(
+        0, session.get("cookiekey", "cerp-passport"),
+        session.get("cookieval") or "", None, False, ".lenovo.com.cn",
+        True, True, "/", True, True, None, False, None, None, {}))
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(jar))
+
+    def call(url):
+        req = urllib.request.Request(url, headers={
+            "User-Agent": ua, "Referer": "https://mclub.lenovo.com.cn/",
+            "X-Requested-With": "XMLHttpRequest"})
+        try:
+            with opener.open(req, timeout=20) as resp:
+                return resp.read().decode("utf-8", "replace")
+        except Exception:
+            return ""
+
+    def today_points():
+        text = call("https://mall-club.lenovo.com.cn/coinsdetail")
+        plain = re.sub(r"<[^>]+>", "\n", text)
+        today = time.strftime("%Y-%m-%d")
+        total = 0
+        for date, amount in re.findall(
+                r"每日登陆社区\s*\n\s*(\d{4}-\d{2}-\d{2})[^\n]*\n\s*(\d+)",
+                plain):
+            if date == today:
+                total += int(amount)
+        return total
+
+    before = today_points()
+    call("https://mclub.lenovo.com.cn/?pmf_medium=club")
+    call("https://mclub.lenovo.com.cn/circle.php"
+         "?action=banner&do=list&mod=index")
+    call("https://mclub.lenovo.com.cn/circle.php"
+         "?action=fid&do=list&mod=index")
+    call("https://mclub.lenovo.com.cn/center")
+    call("https://mclub.lenovo.com.cn/home.html?mod=space")
+    time.sleep(2)
+    after = today_points()
+    return max(0, after - before), before
 
 
 def _totals(session):
@@ -1069,6 +1128,19 @@ def main():
                 leai_line = f"🎁 {tag}乐享AI签到/互动：本次没成（不影响延保签到）"
             print(leai_line); lines.append(leai_line)
             gain["乐豆"] += leai_ledou
+            try:
+                login_points, login_before = _daily_login_points(session)
+            except Exception as e:
+                print(f"⚠️ 每日登陆社区出错（不影响签到）：{e}")
+                login_points, login_before = 0, 0
+            if login_points:
+                line = f"🎁 {tag}每日登陆社区：+{login_points} 积分"
+            elif login_before:
+                line = f"🎁 {tag}每日登陆社区：今日已领过（+{login_before} 积分）"
+            else:
+                line = f"🎁 {tag}每日登陆社区：本次没领到（不影响签到）"
+            print(line); lines.append(line)
+            gain["积分"] += login_points
         totals = _totals(session) if state in ("ok", "done") else ""
         parts = []
         if gain["延保"]:
