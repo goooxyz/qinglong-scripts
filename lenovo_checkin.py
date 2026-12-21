@@ -6,7 +6,7 @@ cron: 30 8 * * *
 """
 # 联想延保每日签到脚本（青龙面板用）
 #
-# 版本：1.0.23
+# 版本：1.0.24
 # 更新日期：2026-12-21
 # 仓库地址：https://github.com/goooxyz/qinglong-scripts
 # 依赖：无，不用安装任何东西，青龙自带 Python3 就能跑。
@@ -16,10 +16,12 @@ cron: 30 8 * * *
 #   已经签过的自动跳过。签到页的日常浏览任务（浏览几秒得乐豆）
 #   和会员中心“天天赚乐豆”的浏览任务也会顺带做掉，
 #   联想乐享AI的每日签到（每天 +10 乐豆，连签还有额外奖励）
-#   也会一起签掉，已经签过的自动跳过；进社区的「每日登陆社区」
-#   积分（每天 +5 分）也会顺带领掉，已经领过的自动跳过；
-#   签完还会顺带在乐享AI里
-#   发一句话做每日互动任务，互动得的乐豆也一起算进结果里。
+#   也会一起签掉，已经签过的自动跳过；乐享AI的每日互动任务
+#   每天能领 3 次、每次 +10 乐豆，脚本会发三句话把 3 次领满；
+#   进社区的「每日登陆社区」积分（每天 +5 分）也会顺带领掉，
+#   已经领过的自动跳过。商城的 0 元抽奖也会每天看一遍，
+#   有进行中还没参加的免费抽奖就自动参加，参加过的自动跳过，
+#   只参加 0 元的，不花钱、不下单。
 #   签完还会查一下当前累计的延保券天数、
 #   积分和乐豆总数，一起写进日志和推送里。
 #   只签到和查询，不发帖、不买东西。
@@ -985,20 +987,90 @@ def _leai_sign_and_chat(session, tag=""):
         else:
             sign_text = "签到没确认成功，明天会自动重试"
             print("⚠️ 乐享AI签到没确认成功（不影响延保签到），明天会自动重试")
-    after_sign = ledou_num()
-
-    # 每日互动：签到后顺带发一句任意内容，乐豆差就是互动奖励
-    # （签到奖励也算在 before 到最后的差里，一起报总数）
-    if chat("你好"):
+    # 每日互动任务每天能领 3 次、每次 +10 乐豆，每发一句话领一次。
+    # 上面发「签到」那句已经算一次，所以签到成功时再发两句；
+    # 今天已签过（没发签到句）就发三句，把 3 次领满。
+    chats = 2 if sign_text == "签到成功" else 3
+    done_chats = 0
+    for text in ("你好", "今天天气怎么样", "讲个笑话")[:chats]:
+        if chat(text):
+            done_chats += 1
         time.sleep(2)
+    # 乐豆到账有延迟，查余额前等一会儿，没涨就再等再查
+    gain = 0
+    for _ in range(4):
+        time.sleep(3)
         gain = gain_between(before, ledou_num())
-        gain_text = f"，+{gain} 乐豆" if gain else ""
-        line = f"{line_head}{sign_text}，已互动{gain_text}"
-        return gain, line
-    gain = gain_between(before, after_sign)
+        if gain:
+            break
     gain_text = f"，+{gain} 乐豆" if gain else ""
-    line = f"{line_head}{sign_text}，互动没成{gain_text}"
+    if done_chats:
+        line = f"{line_head}{sign_text}，已互动{gain_text}"
+    else:
+        line = f"{line_head}{sign_text}，互动没成{gain_text}"
     return gain, line
+
+
+def _zero_lottery(session, tag=""):
+    """查商城 0 元抽奖，有进行中还没参加的就参加。
+
+    返回一行结果说明；没有抽奖或都参加过了返回空字符串，
+    不进推送，只在日志里留一句。只参加 0 元抽奖，不花钱。
+    """
+    if not session.get("cookieval"):
+        return ""
+    import http.cookiejar
+    ua = ("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 "
+          "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36")
+    jar = http.cookiejar.CookieJar()
+    jar.set_cookie(http.cookiejar.Cookie(
+        0, session.get("cookiekey", "cerp-passport"),
+        session.get("cookieval") or "", None, False, ".lenovo.com.cn",
+        True, True, "/", True, True, None, False, None, None, {}))
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(jar))
+
+    def call(path, params):
+        query = urllib.parse.urlencode({**params, "callback": "cb"})
+        req = urllib.request.Request(
+            "https://papi.lenovo.com.cn/zerodraw/activityzero/"
+            + path + "?" + query,
+            headers={"User-Agent": ua,
+                     "Referer": "https://mactivity.lenovo.com.cn/lottery/zero.html"})
+        try:
+            with opener.open(req, timeout=25) as resp:
+                text = resp.read().decode("utf-8", "replace").strip()
+        except Exception:
+            return {}
+        if text.startswith("cb(") and text.endswith(")"):
+            text = text[3:-1]
+        return _parse_json(text)
+
+    data = call("getZeroDrawList", {"status": 1}).get("data") or []
+    if not data:
+        print(f"ℹ️ {tag}0元抽奖：暂无进行中的")
+        return ""
+    joined, failed = [], []
+    for item in data:
+        name = item.get("name") or "0元抽奖"
+        if item.get("isJoin") != 1:
+            print(f"⏭️ {tag}0元抽奖「{name}」已参加过")
+            continue
+        res = call("joinDraw", {"drawZeroId": item.get("id"),
+                                "terminal": "32", "deviceToken": ""})
+        codes = call("getLotteryCode",
+                     {"drawID": item.get("id")}).get("data") or []
+        if res.get("status") == 200 and codes:
+            joined.append(f"「{name}」抽奖码 {len(codes)} 张")
+            print(f"✅ {tag}0元抽奖「{name}」参加成功，抽奖码 {len(codes)} 张")
+        else:
+            failed.append(name)
+            print(f"⚠️ {tag}0元抽奖「{name}」参加没成：{res.get('msg')}")
+    if joined:
+        return f"🎁 {tag}0元抽奖：已参加" + "、".join(joined)
+    if failed:
+        return f"🎁 {tag}0元抽奖：参加没成（{'、'.join(failed)}，不影响签到）"
+    return ""
 
 
 def notify(title, body):
@@ -1141,6 +1213,13 @@ def main():
                 line = f"🎁 {tag}每日登陆社区：本次没领到（不影响签到）"
             print(line); lines.append(line)
             gain["积分"] += login_points
+            try:
+                lottery_line = _zero_lottery(session, tag)
+            except Exception as e:
+                print(f"⚠️ 0元抽奖出错（不影响签到）：{e}")
+                lottery_line = ""
+            if lottery_line:
+                print(lottery_line); lines.append(lottery_line)
         totals = _totals(session) if state in ("ok", "done") else ""
         parts = []
         if gain["延保"]:
