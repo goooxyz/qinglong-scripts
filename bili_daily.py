@@ -13,13 +13,14 @@
 #   BILI_COIN_NUM（可选）：每天投几个币，默认 5，填 0 表示不投币
 #     投币每天最多给 50 经验（5 个币），硬币不够时有多少投多少
 #   BILI_NOTIFY_ON_SUCCESS（可选）：填 1 成功也推送，默认成功不推送
+#   BILI_PROXY（可选）：服务器 IP 被风控、分享报 -403 时填代理地址，如 http://127.0.0.1:7890，不填直连
 # 什么时候会收到推送：
 #   Cookie 过期、任务没做完时推送一次；每天成功默认不推送。
 # 要注意什么：
 #   Cookie 一般能用很久，失效了重新按上面的方法复制一份更新变量；
 #   投币是真花硬币的，不想投就把 BILI_COIN_NUM 填 0。
-# 版本：1.0.4
-# 更新日期：2026-12-18
+# 版本：1.0.7
+# 更新日期：2026-12-21
 
 import hashlib
 import json
@@ -52,14 +53,33 @@ def load_notify():
 
 
 def http(method, url, cookie, data=None, referer="https://www.bilibili.com/"):
-    headers = {"User-Agent": UA, "Cookie": cookie, "Referer": referer}
+    kv = parse_cookie(cookie)
+    headers = {
+        "User-Agent": UA, "Cookie": cookie, "Referer": referer,
+        "Origin": "https://www.bilibili.com",
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "zh-CN,zh;q=0.9",
+        "sec-ch-ua": '"Chromium";v="126", "Google Chrome";v="126", "Not-A.Brand";v="99"',
+        "sec-ch-ua-mobile": "?0",
+        "sec-ch-ua-platform": '"Windows"',
+        "Sec-Fetch-Dest": "empty", "Sec-Fetch-Mode": "cors",
+        "Sec-Fetch-Site": "same-site",
+    }
+    if kv.get("buvid3"):
+        headers["x-bili-device-req-json"] = json.dumps(
+            {"platform": "web", "device": "pc", "spmid": "333.788"})
+        headers["x-bili-aurora-eid"] = kv["buvid3"]
     body = None
     if data is not None:
         body = urllib.parse.urlencode(data).encode()
         headers["Content-Type"] = "application/x-www-form-urlencoded"
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
+    proxy = os.environ.get("BILI_PROXY", "").strip()
+    opener = (urllib.request.build_opener(
+        urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+        if proxy else urllib.request.build_opener())
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with opener.open(req, timeout=30) as resp:
             return json.loads(resp.read().decode("utf-8", "replace"))
     except urllib.error.HTTPError as e:
         try:
@@ -141,10 +161,9 @@ class Bili:
         return r.get("code") == 0
 
     def share(self, video):
-        r = self.post("https://api.bilibili.com/x/web-interface/share/add", {
+        return self.post("https://api.bilibili.com/x/web-interface/share/add", {
             "aid": video["aid"], "csrf": self.csrf,
         }, referer="https://www.bilibili.com/video/%s" % video.get("bvid", ""))
-        return r.get("code") == 0
 
     def coined(self, aid):
         r = self.get("https://api.bilibili.com/x/web-interface/archive/coins?aid=%s" % aid)
@@ -226,11 +245,24 @@ def run_account(idx, cookie, coin_num):
             logs.append("❌ 观看视频失败")
             ok = False
     if need_share and videos:
-        v = videos[1] if len(videos) > 1 else videos[0]
-        if bili.share(v):
+        # 换几个视频各试一次，成功与否以任务状态复查为准，
+        # 失败把接口 code 和 message 写进日志，方便判断是风控还是接口变了
+        candidates = videos[1:2] if len(videos) > 1 else videos[:1]
+        share_done = False
+        last = {}
+        for i, v in enumerate(candidates):
+            if i:
+                time.sleep(random.uniform(2, 4))
+            last = bili.share(v)
+            if last.get("code") == 0 and bili.reward_status().get("share"):
+                share_done = True
+                break
+        if share_done:
             logs.append("分享视频完成")
         else:
-            logs.append("❌ 分享视频失败")
+            logs.append("❌ 分享视频失败（试了 %d 个视频，接口 code=%s %s）"
+                        % (len(candidates), last.get("code"),
+                           last.get("message") or last.get("msg") or ""))
             ok = False
     if need_coin and videos:
         if balance <= 0:
@@ -287,10 +319,11 @@ def _split_cookie_accounts(values):
 
 def main():
     cookies = []
+    # 整串 Cookie 的字段值本身可能带 |，不能按 | 拆账号；
+    # 多账号靠同名变量多条（青龙用 & 拼接，_split_cookie_accounts 拆回）
     for line in os.environ.get("BILI_COOKIE", "").replace("\r", "\n").split("\n"):
-        for token in line.split("|"):
-            if token.strip():
-                cookies.append(token.strip())
+        if line.strip():
+            cookies.append(line.strip())
     cookies = _split_cookie_accounts(cookies)
     try:
         coin_num = int(os.environ.get("BILI_COIN_NUM", "5"))
