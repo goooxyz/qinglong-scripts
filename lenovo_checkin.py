@@ -6,8 +6,8 @@ cron: 30 8 * * *
 """
 # 联想延保每日签到脚本（青龙面板用）
 #
-# 版本：1.0.24
-# 更新日期：2026-12-21
+# 版本：1.0.25
+# 更新日期：2026-12-22
 # 仓库地址：https://github.com/goooxyz/qinglong-scripts
 # 依赖：无，不用安装任何东西，青龙自带 Python3 就能跑。
 #
@@ -918,9 +918,19 @@ def _leai_sign_and_chat(session, tag=""):
         return data.get("signedToday")
 
     def ledou_num():
-        data = (form("https://i.lenovo.com.cn/leai/dailysign/allLedou")
-                .get("data") or {})
-        return data.get("ledouNum")
+        # 用商城的乐豆总数接口，到账更新快；乐享自己的 allLedou
+        # 延迟大，互动奖励到账了它还显示旧数，会少报。
+        req = urllib.request.Request(
+            "https://i.lenovo.com.cn/info/uledou.jhtml",
+            data=b"sts=b044d754-bda2-4f56-9fea-dcf3aecfe782",
+            headers={"User-Agent": ua, "Referer": "https://mclub.lenovo.com.cn/",
+                     "Content-Type": "application/x-www-form-urlencoded"})
+        try:
+            with opener.open(req, timeout=20) as resp:
+                text = resp.read().decode("utf-8", "replace").strip()
+            return int(text) if text.isdigit() else None
+        except Exception:
+            return None
 
     def chat(text):
         """在乐享AI里发一句话，等回复完。成功返回 True。"""
@@ -997,11 +1007,14 @@ def _leai_sign_and_chat(session, tag=""):
             done_chats += 1
         time.sleep(2)
     # 乐豆到账有延迟，查余额前等一会儿，没涨就再等再查
+    # 签到成功预期 +40（签到10+互动30），已签过预期 +30；
+    # 查到预期数就停，没查满多等几轮（手动领过一部分时查不满）
+    expected = 40 if sign_text == "签到成功" else 30
     gain = 0
     for _ in range(4):
         time.sleep(3)
         gain = gain_between(before, ledou_num())
-        if gain:
+        if gain >= expected:
             break
     gain_text = f"，+{gain} 乐豆" if gain else ""
     if done_chats:
