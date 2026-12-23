@@ -78,3 +78,5 @@
 | [ezviz_capture.py](ezviz_capture.py) | 萤石摄像头定时抓拍 | `0 8-20/2 * * *` | `EZVIZ_AUTH`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/ezviz_capture.py |
 | [leigod_pause.py](leigod_pause.py) | 雷神加速器时长暂停 | `0 3 * * *` | `LEIGOD_TOKEN`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/leigod_pause.py |
 | [v2ex_checkin.py](v2ex_checkin.py) | V2EX 每日签到领铜币 | `23 8 * * *` | `V2EX_COOKIE`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/v2ex_checkin.py |
+| [yuanbao_welfare.py](yuanbao_welfare.py) | 腾讯元宝福利中心每日任务 | `50 6 * * *` | `YUANBAO_AUTH`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/yuanbao_welfare.py |
+| [geely_checkin.py](geely_checkin.py) | 吉利汽车 App 签到（点赞后签到、转发分享，可选 AI 评论） | `47 8 * * *` | `GEELY_AUTH`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/geely_checkin.py |
