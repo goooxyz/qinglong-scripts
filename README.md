@@ -80,3 +80,4 @@
 | [v2ex_checkin.py](v2ex_checkin.py) | V2EX 每日签到领铜币 | `23 8 * * *` | `V2EX_COOKIE`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/v2ex_checkin.py |
 | [yuanbao_welfare.py](yuanbao_welfare.py) | 腾讯元宝福利中心每日任务 | `50 6 * * *` | `YUANBAO_AUTH`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/yuanbao_welfare.py |
 | [geely_checkin.py](geely_checkin.py) | 吉利汽车 App 签到（点赞后签到、转发分享，可选 AI 评论） | `47 8 * * *` | `GEELY_AUTH`（必填，多账号就建多个同名变量，其他变量共用） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/geely_checkin.py |
+| [qqmusic_medal_lottery.py](qqmusic_medal_lottery.py) | QQ音乐乐迷勋章抽抽乐（逐枚勋章抽乐迷值） | `17 8 * * *` | `QQMUSIC_CK`（选填，不填自动读 /ql/data/qqmusic/ck.txt） | https://raw.githubusercontent.com/goooxyz/qinglong-scripts/main/qqmusic_medal_lottery.py |
