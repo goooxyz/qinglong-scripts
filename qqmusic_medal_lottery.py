@@ -13,7 +13,7 @@ QQ音乐乐迷勋章【宠粉节】抽抽乐：每天逐枚勋章查抽奖球，
   QQMUSIC_CK  选填。每行一个账号，格式 uin#qm_keyst（与 QQ音乐签到脚本共用同一变量）。
               不填时自动读青龙持久目录 /ql/data/qqmusic/ck.txt（签到脚本扫码登录存的凭证）。
 通知：抽到乐迷值或出错时推送一条汇总；没球可抽不推送。
-版本：1.0.0
+版本：1.0.1
 更新日期：2026-12-25
 """
 import json
@@ -196,7 +196,7 @@ def main():
                 if draws:
                     acct_draws += draws
                     acct_value += value
-                    line = f"{name}：抽 {draws} 次，乐迷值 +{value}（{'、'.join(details)}）"
+                    line = f"{name}：抽 {draws} 次，获得乐迷值 {value}"
                     lines.append(line)
                     print(line)
                 else:
