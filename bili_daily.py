@@ -13,14 +13,15 @@
 #   BILI_COIN_NUM（可选）：每天投几个币，默认 5，填 0 表示不投币
 #     投币每天最多给 50 经验（5 个币），硬币不够时有多少投多少
 #   BILI_NOTIFY_ON_SUCCESS（可选）：填 1 成功也推送，默认成功不推送
+#   BILI_ENABLE_SHARE（可选）：填 false 关闭分享视频（分享接口报 -403 账号异常时用），默认开启
 #   BILI_PROXY（可选）：服务器 IP 被风控、分享报 -403 时填代理地址，如 http://127.0.0.1:7890，不填直连
 # 什么时候会收到推送：
 #   Cookie 过期、任务没做完时推送一次；每天成功默认不推送。
 # 要注意什么：
 #   Cookie 一般能用很久，失效了重新按上面的方法复制一份更新变量；
 #   投币是真花硬币的，不想投就把 BILI_COIN_NUM 填 0。
-# 版本：1.0.7
-# 更新日期：2026-12-21
+# 版本：1.0.8
+# 更新日期：2026-12-27
 
 import hashlib
 import json
@@ -206,7 +207,7 @@ class Bili:
         return "银瓜子换硬币未成功%s" % (("：" + msg) if msg else "（可能银瓜子不够）")
 
 
-def run_account(idx, cookie, coin_num):
+def run_account(idx, cookie, coin_num, enable_share=True):
     logs = []
     bili = Bili(cookie)
     if not bili.csrf:
@@ -222,13 +223,13 @@ def run_account(idx, cookie, coin_num):
 
     status = bili.reward_status()
     need_watch = not status.get("watch")
-    need_share = not status.get("share")
+    need_share = enable_share and not status.get("share")
     coined_today = status.get("coins") or 0
     need_coin = max(0, min(coin_num, 5) - coined_today)
     logs.append("今日任务：登录%s，观看%s，分享%s，已投币 %d 个"
                 % ("已完成" if status.get("login") else "未完成",
                    "已完成" if not need_watch else "待做",
-                   "已完成" if not need_share else "待做", coined_today))
+                   ("已关闭" if not enable_share else "已完成" if not need_share else "待做"), coined_today))
 
     videos = []
     if need_watch or need_share or need_coin:
@@ -330,6 +331,7 @@ def main():
     except ValueError:
         coin_num = 5
     notify_on_success = os.environ.get("BILI_NOTIFY_ON_SUCCESS") == "1"
+    enable_share = os.environ.get("BILI_ENABLE_SHARE", "").strip().lower() not in ("false", "0", "no")
     send = load_notify()
 
     if not cookies:
@@ -344,7 +346,7 @@ def main():
     fail_report = []
     for i, cookie in enumerate(cookies, 1):
         try:
-            ok, logs = run_account(i, cookie, coin_num)
+            ok, logs = run_account(i, cookie, coin_num, enable_share)
         except Exception as e:
             ok, logs = False, ["❌ 账号%d：运行出错 %s" % (i, e)]
         all_ok = all_ok and ok
