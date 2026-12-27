@@ -20,7 +20,7 @@
 # 要注意什么：
 #   Cookie 一般能用很久，失效了重新按上面的方法复制一份更新变量；
 #   投币是真花硬币的，不想投就把 BILI_COIN_NUM 填 0。
-# 版本：1.0.8
+# 版本：1.0.9
 # 更新日期：2026-12-27
 
 import hashlib
@@ -161,6 +161,21 @@ class Bili:
         }, referer="https://www.bilibili.com/video/%s" % video.get("bvid", ""))
         return r.get("code") == 0
 
+    def enroll_fingerprint(self):
+        # 分享接口对没注册过设备指纹的 buvid 报 -403 账号异常，
+        # 分享前先调 finger/spi 拿新 buvid3/buvid4 换进 Cookie（BiliBiliToolPro 同款修法）
+        r = self.get("https://api.bilibili.com/x/frontend/finger/spi")
+        data = r.get("data") or {}
+        b3, b4 = data.get("b_3"), data.get("b_4")
+        if not b3:
+            return False
+        kv = parse_cookie(self.cookie)
+        kv["buvid3"] = b3
+        if b4:
+            kv["buvid4"] = b4
+        self.cookie = "; ".join("%s=%s" % (k, v) for k, v in kv.items())
+        return True
+
     def share(self, video):
         return self.post("https://api.bilibili.com/x/web-interface/share/add", {
             "aid": video["aid"], "csrf": self.csrf,
@@ -248,6 +263,7 @@ def run_account(idx, cookie, coin_num, enable_share=True):
     if need_share and videos:
         # 换几个视频各试一次，成功与否以任务状态复查为准，
         # 失败把接口 code 和 message 写进日志，方便判断是风控还是接口变了
+        bili.enroll_fingerprint()
         candidates = videos[1:2] if len(videos) > 1 else videos[:1]
         share_done = False
         last = {}
