@@ -20,8 +20,8 @@
 # 要注意什么：
 #   Cookie 一般能用很久，失效了重新按上面的方法复制一份更新变量；
 #   投币是真花硬币的，不想投就把 BILI_COIN_NUM 填 0。
-# 版本：1.0.9
-# 更新日期：2026-12-27
+# 版本：1.0.10
+# 更新日期：2026-12-28
 
 import hashlib
 import json
@@ -264,21 +264,32 @@ def run_account(idx, cookie, coin_num, enable_share=True):
         # 换几个视频各试一次，成功与否以任务状态复查为准，
         # 失败把接口 code 和 message 写进日志，方便判断是风控还是接口变了
         bili.enroll_fingerprint()
-        candidates = videos[1:2] if len(videos) > 1 else videos[:1]
+        candidates = videos[1:4] if len(videos) > 1 else videos[:1]
         share_done = False
         last = {}
+        tried = 0
         for i, v in enumerate(candidates):
             if i:
                 time.sleep(random.uniform(2, 4))
+            tried += 1
             last = bili.share(v)
-            if last.get("code") == 0 and bili.reward_status().get("share"):
-                share_done = True
-                break
+            if last.get("code") == 0:
+                # 分享成功后任务状态更新有延迟，等几秒复查，别误判失败
+                for _ in range(3):
+                    time.sleep(3)
+                    if bili.reward_status().get("share"):
+                        share_done = True
+                        break
+                if share_done:
+                    break
+            elif last.get("code") == -403:
+                # 风控时重新注册设备指纹，换下一个视频再试
+                bili.enroll_fingerprint()
         if share_done:
             logs.append("分享视频完成")
         else:
             logs.append("❌ 分享视频失败（试了 %d 个视频，接口 code=%s %s）"
-                        % (len(candidates), last.get("code"),
+                        % (tried, last.get("code"),
                            last.get("message") or last.get("msg") or ""))
             ok = False
     if need_coin and videos:

@@ -15,11 +15,12 @@
 # 什么时候会收到推送：
 #   Cookie 过期、签到失败时推送一次；每天成功默认不推送。
 # 要注意什么：
-#   Cookie 一般能用很久，失效了重新按上面的方法复制一份更新变量。
-# 版本：1.0.5
-# 更新日期：2026-12-20
+#   脚本会自动保存服务器轮换的新 Cookie 续期；仍失效时重新按上面的方法复制一份更新变量。
+# 版本：1.0.6
+# 更新日期：2026-12-28
 
 import base64
+import hashlib
 import json
 import os
 import random
@@ -162,6 +163,40 @@ def extract_music_u(value):
     return music_u, csrf, full_cookie
 
 
+
+_STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           ".netease_cookie_state.json")
+
+
+def _cookie_dict(cookie):
+    out = {}
+    for part in cookie.split(";"):
+        part = part.strip()
+        if "=" in part:
+            k, v = part.split("=", 1)
+            out[k.strip()] = v.strip()
+    return out
+
+
+def _load_state():
+    try:
+        with open(_STATE_FILE, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def _save_state(state):
+    try:
+        tmp = _STATE_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(state, f)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, _STATE_FILE)
+    except Exception:
+        pass
+
+
 class Netease:
     def __init__(self, music_u, csrf="", full_cookie=""):
         if full_cookie:
@@ -171,6 +206,32 @@ class Netease:
             if csrf:
                 self.cookie += "; __csrf=%s" % csrf
         self.csrf = csrf
+        self.cookie_rotated = False
+
+    def _merge_set_cookie(self, set_cookies):
+        if not set_cookies:
+            return
+        kv = _cookie_dict(self.cookie)
+        changed = False
+        for sc in set_cookies:
+            first = sc.split(";")[0].strip()
+            if "=" not in first:
+                continue
+            k, v = first.split("=", 1)
+            k, v = k.strip(), v.strip()
+            if not k or v in ("", "deleted"):
+                continue
+            if kv.get(k) != v:
+                kv[k] = v
+                changed = True
+                if k == "__csrf":
+                    self.csrf = v
+        if changed:
+            self.cookie = "; ".join("%s=%s" % (k, v) for k, v in kv.items())
+            self.cookie_rotated = True
+
+    def refresh_token(self):
+        return self.weapi("/weapi/login/token/refresh", {})
 
     def weapi(self, path, payload):
         if self.csrf:
@@ -183,8 +244,10 @@ class Netease:
                      "Content-Type": "application/x-www-form-urlencoded"})
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:
+                self._merge_set_cookie(resp.headers.get_all("Set-Cookie") or [])
                 return json.loads(resp.read().decode("utf-8", "replace"))
         except urllib.error.HTTPError as e:
+            self._merge_set_cookie(e.headers.get_all("Set-Cookie") or [])
             try:
                 return json.loads(e.read().decode("utf-8", "replace"))
             except Exception:
@@ -218,6 +281,13 @@ def run_account(idx, value):
     music_u, csrf, full_cookie = extract_music_u(value)
     if not music_u:
         return False, ["❌ 账号%d：MUSIC_COOKIE 是空的" % idx]
+    state = _load_state()
+    base_hash = hashlib.sha256(music_u.encode()).hexdigest()
+    stored = state.get(str(idx)) or {}
+    if stored.get("base") == base_hash and stored.get("cookie"):
+        # 上次自动续期保存的 Cookie 优先（环境变量还是旧的那份时）
+        full_cookie = stored["cookie"]
+        music_u, csrf, _ = extract_music_u(full_cookie)
     ne = Netease(music_u, csrf, full_cookie)
     acc = ne.account()
     profile = acc.get("profile") or {}
@@ -236,7 +306,13 @@ def run_account(idx, value):
     if acc.get("code") != 200 or not profile:
         return False, ["❌ 账号%d：Cookie 已过期或未登录（接口 code=%s，整串和 MUSIC_U 都试过），请重新登录 music.163.com 复制 Cookie 更新变量"
                        % (idx, acc.get("code"))]
+    ne.refresh_token()
+    if ne.cookie_rotated:
+        state[str(idx)] = {"base": base_hash, "cookie": ne.cookie}
+        _save_state(state)
     logs = ["%s" % (profile.get("nickname") or "账号%d" % idx)]
+    if ne.cookie_rotated:
+        logs.append("Cookie 已自动续期保存")
     if used_fallback:
         logs.append("整串 Cookie 未被认，改用 MUSIC_U 登录成功")
     ok = True
@@ -261,6 +337,9 @@ def run_account(idx, value):
     else:
         logs.append("❌ 云贝：%s" % (resp.get("message") or resp.get("msg") or ("错误码 %s" % resp.get("code"))))
         ok = False
+    if ne.cookie_rotated:
+        state[str(idx)] = {"base": base_hash, "cookie": ne.cookie}
+        _save_state(state)
     return ok, logs
 
 
