@@ -2,9 +2,9 @@
 # -*- coding: utf-8 -*-
 """
 new Env('QQ音乐乐迷抽抽乐');
-cron: 17 8 * * *
+cron: 17 8,15,23 * * *
 
-QQ音乐乐迷勋章【宠粉节】抽抽乐：每天逐枚勋章先点掉「点一下就完成」的浏览/跳转任务，再查抽奖球，有球就抽完，奖品是乐迷值；皮肤盲盒有抽奖券也顺手抽完（券次日清零）。
+QQ音乐乐迷勋章【宠粉节】抽抽乐：每天逐枚勋章先点掉「点一下就完成」的浏览/跳转任务，再查抽奖球，有球就抽完，奖品是乐迷值；皮肤盲盒有抽奖券也顺手抽完（券次日清零），每月宝箱的免费等级礼包顺手领掉。
 建议排在 QQ音乐签到（08:05）之后跑，任务完成赠的抽奖球才到账。
 
 仓库：https://github.com/goooxyz/qinglong-scripts
@@ -13,7 +13,7 @@ QQ音乐乐迷勋章【宠粉节】抽抽乐：每天逐枚勋章先点掉「点
   QQMUSIC_CK  选填。每行一个账号，格式 uin#qm_keyst（与 QQ音乐签到脚本共用同一变量）。
               不填时自动读青龙持久目录 /ql/data/qqmusic/ck.txt（签到脚本扫码登录存的凭证）。
 通知：抽到乐迷值或出错时推送一条汇总；没球可抽不推送。
-版本：1.0.5
+版本：1.0.6
 更新日期：2026-12-29
 """
 import json
@@ -36,6 +36,7 @@ MOD_HOME = "music.medalHall.MedalHallHomepageSrv"
 MOD_TASK = "music.medalHall.MedalTaskSrv"
 MOD_BB_INFO = "music.medalSkin.MedalSkinBlindBoxInfoSrv"
 MOD_BB_WRITE = "music.medalSkin.MedalSkinBlindBoxWriteSrv"
+MOD_BOX = "music.medalHall.MedalTreasureBoxSrv"
 CK_FILE = Path("/ql/data/qqmusic/ck.txt")
 KEY_CACHE_DIR = Path("/ql/data/qqmusic")
 
@@ -185,6 +186,26 @@ class Client:
                 print(f"盲盒 {bb_id}（勋章 {mid}）抽奖失败跳过：{e}")
         return draws
 
+
+    def claim_monthly_box(self, mid):
+        """每月宝箱：领免费等级礼包（Status=1 可领，2 已领；豪华宝箱付费不碰）。"""
+        data = self.signed(MOD_BOX, "GetBoxHomePage",
+                           {"MedalID": mid, "BoxID": "", "From": "medal_homepage"},
+                           cgi_key="GetBoxHomePage")
+        ids, value = [], 0
+        for lv in data.get("LevelItems") or []:
+            for r in lv.get("NormalRewards") or []:
+                if r.get("Status") == 1:
+                    ids.append(r["ID"])
+                    if r.get("CategID") == "fan_value":
+                        value += r.get("Num") or 0
+        if not ids:
+            return 0, 0
+        res = self.signed(MOD_BOX, "ClaimBoxRewards", {"RewardIDs": ids},
+                          cgi_key="ClaimBoxRewards")
+        ok = sum(1 for v in (res.get("MapResult") or {}).values() if v == 0)
+        return ok, value if ok == len(ids) else 0
+
     def draw_medal(self, mid, name):
         """返回 (抽奖次数, 乐迷值合计, 明细列表)
 
@@ -251,6 +272,7 @@ def main():
             print(f"账号 {uin[:3]}***{uin[-3:]}：共 {len(medals)} 枚乐迷勋章")
             acct_draws = acct_value = 0
             acct_clicked, all_blind_boxes = 0, set()
+            acct_box = acct_box_value = 0
             for mid, name in medals.items():
                 try:
                     clicked, blind_boxes = client.click_tasks(mid)
@@ -258,6 +280,11 @@ def main():
                     if clicked:
                         acct_clicked += clicked
                         print(f"{name}：点完成 {clicked} 条浏览/跳转任务")
+                    box_ok, box_value = client.claim_monthly_box(mid)
+                    if box_ok:
+                        acct_box += box_ok
+                        acct_box_value += box_value
+                        print(f"{name}：每月宝箱领 {box_ok} 份，乐迷值 +{box_value}")
                     draws, value, details = client.draw_medal(mid, name)
                 except Exception as e:
                     failed = True
@@ -276,6 +303,8 @@ def main():
             bb_draws = client.draw_blind_boxes(all_blind_boxes)
             if bb_draws:
                 lines.append(f"皮肤盲盒抽奖 {bb_draws} 次")
+            if acct_box:
+                lines.append(f"每月宝箱领 {acct_box} 份，乐迷值 +{acct_box_value}")
             if acct_clicked:
                 lines.append(f"点完成浏览/跳转任务 {acct_clicked} 条")
             if acct_draws:
