@@ -13,8 +13,8 @@ QQ音乐乐迷勋章【宠粉节】抽抽乐：每天逐枚勋章查抽奖球，
   QQMUSIC_CK  选填。每行一个账号，格式 uin#qm_keyst（与 QQ音乐签到脚本共用同一变量）。
               不填时自动读青龙持久目录 /ql/data/qqmusic/ck.txt（签到脚本扫码登录存的凭证）。
 通知：抽到乐迷值或出错时推送一条汇总；没球可抽不推送。
-版本：1.0.1
-更新日期：2026-12-25
+版本：1.0.2
+更新日期：2026-12-29
 """
 import json
 import os
@@ -128,32 +128,39 @@ class Client:
         return medals
 
     def draw_medal(self, mid, name):
-        """返回 (抽奖次数, 乐迷值合计, 明细列表)"""
-        data = self.signed(MOD_LOTTERY, "GetLotteryTicket", {"MedalID": mid},
-                           cgi_key="GetLotteryTicket")
-        tickets = []
-        for kind in ("NormalTicket", "SuperTicket"):
-            t = data.get(kind) or {}
-            if t.get("PlayID") and int(t.get("Cnt") or 0) > 0:
-                tickets.append((t["PlayID"], int(t["Cnt"])))
+        """返回 (抽奖次数, 乐迷值合计, 明细列表)
+
+        超会奖池的球在普通球抽完后才出现，第一轮查不到，
+        所以抽完一轮再查一遍，直到查不到球为止（最多 3 轮防死循环）。
+        """
         total_draws, total_value, details = 0, 0, []
-        for play_id, cnt in tickets:
-            for _ in range(cnt):
-                bill = self.signed(MOD_LOTTERY, "GenerateBillNo", {"MedalID": mid},
-                                   cgi_key="GenerateBillNo").get("BillNo")
-                if not bill:
-                    raise RuntimeError(f"{name} 生成单号失败")
-                result = self.signed(MOD_LOTTERY, "DrawLottery",
-                                     {"MedalID": mid, "PlayID": play_id, "BillNo": bill},
-                                     cgi_key="DrawLottery")
-                total_draws += 1
-                for prize in result.get("PrizeList") or []:
-                    desc = prize.get("Desc") or ""
-                    details.append(desc)
-                    m = re.search(r"乐迷值\+(\d+)", desc)
-                    if m:
-                        total_value += int(m.group(1))
-                time.sleep(1)
+        for _round in range(3):
+            data = self.signed(MOD_LOTTERY, "GetLotteryTicket", {"MedalID": mid},
+                               cgi_key="GetLotteryTicket")
+            tickets = []
+            for kind in ("NormalTicket", "SuperTicket"):
+                t = data.get(kind) or {}
+                if t.get("PlayID") and int(t.get("Cnt") or 0) > 0:
+                    tickets.append((t["PlayID"], int(t["Cnt"])))
+            if not tickets:
+                break
+            for play_id, cnt in tickets:
+                for _ in range(cnt):
+                    bill = self.signed(MOD_LOTTERY, "GenerateBillNo", {"MedalID": mid},
+                                       cgi_key="GenerateBillNo").get("BillNo")
+                    if not bill:
+                        raise RuntimeError(f"{name} 生成单号失败")
+                    result = self.signed(MOD_LOTTERY, "DrawLottery",
+                                         {"MedalID": mid, "PlayID": play_id, "BillNo": bill},
+                                         cgi_key="DrawLottery")
+                    total_draws += 1
+                    for prize in result.get("PrizeList") or []:
+                        desc = prize.get("Desc") or ""
+                        details.append(desc)
+                        m = re.search(r"乐迷值\+(\d+)", desc)
+                        if m:
+                            total_value += int(m.group(1))
+                    time.sleep(1)
         return total_draws, total_value, details
 
 
