@@ -13,8 +13,8 @@ QQ音乐乐迷勋章【宠粉节】抽抽乐：每天逐枚勋章先点掉「点
   QQMUSIC_CK  选填。每行一个账号，格式 uin#qm_keyst（与 QQ音乐签到脚本共用同一变量）。
               不填时自动读青龙持久目录 /ql/data/qqmusic/ck.txt（签到脚本扫码登录存的凭证）。
 通知：抽到乐迷值或出错时推送一条汇总；没球可抽不推送。
-版本：1.0.6
-更新日期：2026-12-29
+版本：1.0.7
+更新日期：2026-12-31
 """
 import json
 import os
@@ -144,7 +144,8 @@ class Client:
                     bm = re.search(r"medal_id=([^&]+)", jump)
                     blind_boxes.add((bb.group(1), mid if not bm or bm.group(1) == "{medalID}" else bm.group(1)))
                 reportable = task.get("NeedReportCondition") or \
-                    task.get("TaskType", "").startswith("jump_external_app")
+                    task.get("TaskType", "").startswith("jump_external_app") or \
+                    task.get("TaskType") in ("share_song", "share_medal")
                 if not reportable or task.get("Status") == 2:
                     continue
                 try:
