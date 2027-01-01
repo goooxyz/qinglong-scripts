@@ -13,7 +13,7 @@ QQ音乐乐迷勋章【宠粉节】抽抽乐：每天逐枚勋章先点掉「点
   QQMUSIC_CK  选填。每行一个账号，格式 uin#qm_keyst（与 QQ音乐签到脚本共用同一变量）。
               不填时自动读青龙持久目录 /ql/data/qqmusic/ck.txt（签到脚本扫码登录存的凭证）。
 通知：抽到乐迷值或出错时推送一条汇总；没球可抽不推送。
-版本：1.0.8
+版本：1.0.9
 更新日期：2027-01-01
 """
 import json
@@ -37,6 +37,7 @@ MOD_TASK = "music.medalHall.MedalTaskSrv"
 MOD_BB_INFO = "music.medalSkin.MedalSkinBlindBoxInfoSrv"
 MOD_BB_WRITE = "music.medalSkin.MedalSkinBlindBoxWriteSrv"
 MOD_BOX = "music.medalHall.MedalTreasureBoxSrv"
+MOD_REDPACK = "music.medalHall.MedalHallRedPackSrv"
 CK_FILE = Path("/ql/data/qqmusic/ck.txt")
 KEY_CACHE_DIR = Path("/ql/data/qqmusic")
 
@@ -207,6 +208,39 @@ class Client:
         ok = sum(1 for v in (res.get("MapResult") or {}).values() if v == 0)
         return ok, value if ok == len(ids) else 0
 
+    def grab_redpacks(self, mid):
+        """勋章红包：有人发就抢（每天可抢次数有限，LeftGrabCnt 用完停）。返回 (抢到个数, 乐迷值)。"""
+        entry = self.signed(MOD_REDPACK, "GetRedPackEntryStatus", {"MedalID": mid},
+                            cgi_key="GetRedPackEntryStatus")
+        if not entry.get("PackNum"):
+            return 0, 0
+        data = self.signed(MOD_REDPACK, "GetRedPackList",
+                           {"MedalID": mid, "PageSize": 6, "Direction": 2,
+                            "IsFirst": True, "LastPos": ""},
+                           cgi_key="GetRedPackList")
+        left = int(data.get("LeftGrabCnt") or 0)
+        packs = (data.get("RedPackList") or []) + (data.get("SingerPackList") or [])
+        grabbed, value = 0, 0
+        for pack in packs:
+            if left <= 0:
+                break
+            if pack.get("Status") != 2:  # 2=可抢
+                continue
+            for retry in range(3):
+                res = self.signed(MOD_REDPACK, "GrabRedPack",
+                                  {"MedalID": mid, "RedPackID": pack.get("ID"),
+                                   "RetryCnt": retry},
+                                  cgi_key="GrabRedPack")
+                if not res.get("needRetry"):
+                    break
+                time.sleep(1)
+            if res.get("Result") == 2:  # 2=抢到
+                grabbed += 1
+                value += int(res.get("FanValue") or 0)
+                left = int(res.get("LeftGrabCnt", left - 1))
+            time.sleep(1)
+        return grabbed, value
+
     def draw_medal(self, mid, name):
         """返回 (抽奖次数, 乐迷值合计, 明细列表)
 
@@ -274,6 +308,7 @@ def main():
             acct_draws = acct_value = 0
             acct_clicked, all_blind_boxes = 0, set()
             acct_box = acct_box_value = 0
+            acct_pack = acct_pack_value = 0
             for mid, name in medals.items():
                 try:
                     clicked, blind_boxes = client.click_tasks(mid)
@@ -286,6 +321,11 @@ def main():
                         acct_box += box_ok
                         acct_box_value += box_value
                         print(f"{name}：每月宝箱领 {box_ok} 份，乐迷值 +{box_value}")
+                    pack_ok, pack_value = client.grab_redpacks(mid)
+                    if pack_ok:
+                        acct_pack += pack_ok
+                        acct_pack_value += pack_value
+                        print(f"{name}：抢到红包 {pack_ok} 个，乐迷值 +{pack_value}")
                     draws, value, details = client.draw_medal(mid, name)
                 except Exception as e:
                     failed = True
@@ -306,6 +346,8 @@ def main():
                 lines.append(f"皮肤盲盒抽奖 {bb_draws} 次")
             if acct_box:
                 lines.append(f"每月宝箱领 {acct_box} 份，乐迷值 +{acct_box_value}")
+            if acct_pack:
+                lines.append(f"抢到勋章红包 {acct_pack} 个，乐迷值 +{acct_pack_value}")
             if acct_clicked:
                 lines.append(f"点完成浏览/跳转任务 {acct_clicked} 条")
             if acct_draws:
